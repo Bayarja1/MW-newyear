@@ -2238,7 +2238,7 @@ tr.me td:first-child {
   overflow: hidden;
 }
 .snowfall i {
-  /* Хэмжээ, байрлал, хурдыг Snowfall компонент inline-аар өгнө (backend.css). */
+   
   position: absolute;
   border-radius: 50%;
 }

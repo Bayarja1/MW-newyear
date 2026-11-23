@@ -450,7 +450,7 @@
   }
 }
 
-/* Нууц захиа: 1-р (оноосон) ба 2-р (сонголтоор) захианы алхам */
+ 
 .letter-steps {
   list-style: none;
   margin: 0 auto 28px;
@@ -548,7 +548,7 @@
   }
 }
 
-/* Нүүр хуудас: чаргатай Санта баруунаас зүүн, буцаад зүүнээс баруун тийш нисэнэ (хамгийн урд давхарга) */
+ 
 .santa-flight {
   position: fixed;
   top: calc(env(safe-area-inset-top, 0px) + 92px);
@@ -576,13 +576,13 @@
   filter: drop-shadow(0 6px 10px rgba(23, 63, 50, 0.18));
 }
 @keyframes santa-route {
-  /* Баруунаас зүүн тийш (зураг зүүн тийш харсан) */
+   
   0% { transform: translate(100vw, 18px) scaleX(1); }
   23% { transform: translate(calc(50vw - 190px), -6px) scaleX(1); }
   46% { transform: translate(-100%, 14px) scaleX(1); }
-  /* Дэлгэцийн гадна эргэнэ */
+   
   50% { transform: translate(-100%, 14px) scaleX(-1); }
-  /* Зүүнээс баруун тийш */
+   
   73% { transform: translate(calc(50vw - 190px), -4px) scaleX(-1); }
   96% { transform: translate(100vw, 18px) scaleX(-1); }
   100% { transform: translate(100vw, 18px) scaleX(1); }
@@ -595,7 +595,7 @@
   animation: santa-gallop 0.28s ease-in-out infinite alternate;
   animation-delay: var(--d, 0s);
 }
-/* Буга давхих: урд, хойд хөл эсрэг фазаар савлана */
+ 
 .santa-flight__leg {
   transform-box: fill-box;
   animation: deer-leg-front 0.56s ease-in-out infinite alternate;
@@ -662,7 +662,7 @@
   }
 }
 
-/* Нүүр хуудас: Цасны чөтгөрхөн цасан хүн рүү цасан бөмбөг шиднэ (хамгийн урд давхарга) */
+ 
 .snow-imp {
   position: fixed;
   left: -200px;
@@ -760,7 +760,7 @@
   }
 }
 
-/* Сантагийн толгой хулганы заагч руу бага зэрэг эргэнэ */
+ 
 .santa-head {
   transform-box: fill-box;
   transform-origin: 50% 85%;
@@ -772,9 +772,9 @@
   }
 }
 
-/* ===== Гүнзгий, хөдөлгөөнт 3D ===== */
+ 
 
-/* Hero: давхарга бүр хулганы эсрэг тийш өөр өөр хурдаар хөдөлнө (ойрхон нь илүү) */
+ 
 .village-art .hero-tree,
 .village-art .santa,
 .village-art .snowman,
@@ -801,7 +801,7 @@
 .snowfall {
   translate: calc(var(--mx, 0) * -24px) calc(var(--my, 0) * -8px);
 }
-/* Гарчиг бага зэрэг товойсон */
+ 
 .hero h1,
 .login-layout h1 {
   text-shadow:
@@ -811,7 +811,7 @@
     0 10px 18px rgba(23, 63, 50, 0.16);
 }
 
-/* Карт, хавтангууд: давхар сүүдэр + дээд талын гэрлийн зураас */
+ 
 :root .panel,
 :root .stat,
 :root .door,
@@ -832,7 +832,7 @@
     0 44px 80px rgba(16, 47, 38, 0.18);
 }
 
-/* 3D хазайлт: заагчийн байрлалаар */
+ 
 :root .stat {
   position: relative;
   overflow: hidden;
@@ -870,7 +870,7 @@
     0 22px 40px rgba(38, 47, 40, 0.12),
     0 48px 90px rgba(38, 47, 40, 0.14);
 }
-/* Гялбаа */
+ 
 .door::after,
 .stat::after {
   content: "";
@@ -900,7 +900,7 @@
   opacity: 1;
 }
 
-/* Дардаг 3D товч: доод ирмэгтэй, дарахад суугдана */
+ 
 .primary:not(:disabled) {
   background: linear-gradient(180deg, #2a6450, var(--green) 70%);
   box-shadow:
@@ -955,7 +955,7 @@
   }
 }
 
-/* ===== Тасралтгүй цас (хэмжээ, байрлал, хурдыг Snowfall тооцно) ===== */
+ 
 .snowfall i {
   position: absolute;
   top: -12px;
@@ -979,7 +979,7 @@
   }
 }
 
-/* ===== Чарганаас унах бэлэг ===== */
+ 
 .santa-gift {
   position: fixed;
   z-index: 999;
@@ -1014,7 +1014,7 @@
   transform: scaleX(-1) rotate(10deg);
 }
 
-/* ===== Мэндчилгээний цаас ===== */
+ 
 .santa-greeting {
   position: fixed;
   z-index: 1003;
@@ -1075,13 +1075,13 @@
   }
 }
 
-/* ===== Чимэглэсэн гацуур: гялалзах гэрэл, одны туяа ===== */
+ 
 .tree-sparkle {
   transform-box: fill-box;
   transform-origin: center;
   animation: tree-twinkle 2.4s ease-in-out infinite both;
 }
-/* Бүрэн унтарч -> гэнэт гэрэлтэн асаж -> дахин унтарна */
+ 
 @keyframes tree-twinkle {
   0%, 30% { opacity: 0; scale: 0.3; rotate: 0deg; }
   42% { opacity: 1; scale: 1.35; rotate: 45deg; }
@@ -1105,7 +1105,7 @@
   }
 }
 
-/* Санта: зураг дээрх гарыг бугуйгаар нь даллуулна (зураг өөрчлөгдөхгүй) */
+ 
 .santa-hand {
   transform-box: view-box;
   transform-origin: 990px 505px;
