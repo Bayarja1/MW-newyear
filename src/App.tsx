@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, ApiError, type AppState, type AdminData, type Gift, type LiveQuiz, type Question, type Scores, type TaskKey, } from "./api";
+import { api, ApiError, type AppState, type AdminData, type Gift, type Scores, type TaskKey, } from "./api";
 import { Brand, SantaVillage, Snowfall, Celebration, Icon, SantaFlight, SnowImp, } from "./components/Festive";
 import { useDepth } from "./components/Depth";
 import "./backend.css";
+import { QuizGame } from "./components/QuizGame";
+import { QuizQuestionEditor } from "./components/QuizQuestionEditor";
 type Page = "home" | "mystery" | "hunt" | "letters" | "quiz" | "leaderboard" | "admin" | "profile";
 const nav: {
     id: Page;
@@ -416,6 +418,7 @@ function Letters({ state, refresh }: {
         id: string;
         message: string;
     } | null>(null), [saved, setSaved] = useState("");
+    const [draftRetry, setDraftRetry] = useState(0);
     const recipient = step === 1 ? state.partner || "" : choice;
     const setRecipient = setChoice;
     const { busy, error, run } = useAction();
@@ -443,7 +446,7 @@ function Letters({ state, refresh }: {
             }
         }, 900);
         return () => clearTimeout(timer);
-    }, [recipient, message, taskOpen(state, "letters")]);
+    }, [recipient, message, taskOpen(state, "letters"), draftRetry]);
     return (<main className="page-shell letters-page">
       <Header eyebrow="100 хүртэл оноо" title="Чамд хэлэх нэг сайхан үг" intro="1-р захиаг системээс оноосон хүндээ, 2-р захиаг хүссэн хүндээ бичнэ. Тус бүр 50 оноо."/>
       <ol className="letter-steps">
@@ -512,13 +515,19 @@ function Letters({ state, refresh }: {
                 throw new Error("Ноорог хадгалахыг түр хүлээнэ үү.");
             dirty.current = false;
             draftVersion.current++;
-            await api("/letters", "POST", { recipient, message });
+            try {
+                await api("/letters", "POST", { recipient, message });
+            } catch (e) {
+                dirty.current = true;
+                setDraftRetry(v => v + 1);
+                throw e;
+            }
             setMessage("");
             setRecipient("");
             setSaved("");
             await refresh();
         })}>
-            <i>Д</i>
+            <i aria-hidden="true">Д</i>
             <span>Захиагаа битүүмжлэх</span>
           </button>
         </section>
@@ -563,118 +572,6 @@ function Letters({ state, refresh }: {
       </div>
     </main>);
 }
-function Quiz({ isAdmin }: {
-    isAdmin: boolean;
-}) {
-    const [quiz, setQuiz] = useState<LiveQuiz | null>(null), [seconds, setSeconds] = useState(0);
-    const [joined, setJoined] = useState(false);
-    const { busy, error, run } = useAction();
-    const refresh = useCallback(async () => {
-        setQuiz(await api<LiveQuiz>("/quiz"));
-    }, []);
-    useEffect(() => {
-        let live = true;
-        const update = async () => {
-            try {
-                const q = await api<LiveQuiz>("/quiz");
-                if (live) {
-                    setQuiz(q);
-                    setSeconds(Math.max(0, Math.ceil((q.deadline - q.serverNow) / 1000)));
-                }
-            }
-            catch {
-            }
-        };
-        void update();
-        const timer = setInterval(() => void update(), 1000);
-        return () => {
-            live = false;
-            clearInterval(timer);
-        };
-    }, []);
-    useEffect(() => {
-        if (!joined)
-            return;
-        const heartbeat = setInterval(() => void api("/quiz/join", "POST", {}).catch(() => setJoined(false)), 8000);
-        return () => clearInterval(heartbeat);
-    }, [joined]);
-    if (!quiz)
-        return <Empty>Сорилын төлөвийг ачаалж байна…</Empty>;
-    const q = quiz.question;
-    return (<main className="quiz-shell">
-      <Header eyebrow="100 хүртэл оноо" title="Ид шидийн өртөө · Шууд сорил" intro="Бүгд нэг асуултад нэгэн зэрэг хариулна. Зөв бүрд 10 оноо."/>
-      <ErrorNote message={error}/>
-      {!quiz.open && <p className="feedback pending">Сорил одоогоор хаалттай байна.</p>}
-      <div className="quiz-top">
-        <span>{quiz.players} хүн холбогдсон</span>
-        <span>{quiz.answered} хариулт</span>
-        <span>
-          {quiz.stage === "question"
-            ? `${seconds} секунд`
-            : quiz.stage === "lobby"
-                ? "Эхлэхийг хүлээж байна"
-                : quiz.stage === "final"
-                    ? "Дууссан"
-                    : "Хариулт нээгдсэн"}
-        </span>
-      </div>
-      {!isAdmin && !joined && (<button className="primary" disabled={busy} onClick={() => void run(async () => {
-                await api("/quiz/join", "POST", {});
-                setJoined(true);
-                await refresh();
-            })}>
-          Сорилд нэгдэх
-        </button>)}
-      {q && quiz.stage !== "final" && (<>
-          <section className="question-card">
-            <span className="eyebrow">
-              Асуулт {quiz.position + 1} / {quiz.total}
-            </span>
-            <h1>{q.question}</h1>
-          </section>
-          <div className="answers">
-            {q.answers.map((a, i) => (<button key={i} disabled={busy ||
-                    isAdmin ||
-                    !joined ||
-                    !quiz.open ||
-                    quiz.stage !== "question" ||
-                    quiz.answer !== null ||
-                    seconds <= 0} className={`${quiz.answer === i ? "chosen" : ""} ${quiz.stage === "reveal" && q.correct === i ? "correct" : ""}`} onClick={() => void run(async () => {
-                    await api("/quiz/answer", "POST", { id: q.id, choice: i });
-                    await refresh();
-                })}>
-                <b>{["А", "Б", "В", "Г"][i]}</b>
-                <span>{a}</span>
-              </button>))}
-          </div>
-          {quiz.stage === "reveal" && (<section className="explanation">
-              <strong>{q.answers[q.correct!]}</strong>
-              <p>{q.explanation}</p>
-            </section>)}
-        </>)}
-      {quiz.stage === "final" && (<Empty>
-          <h2>Сорил дууслаа!</h2>
-          <p>Таны оноо: {quiz.score} / 100</p>
-        </Empty>)}
-      {isAdmin && (<div className="quiz-controls">
-          {[
-                ...(quiz.stage === "lobby" ? [["start", "Эхлүүлэх"]] : []),
-                ...(quiz.stage === "question" ? [["reveal", "Хариулт нээх"]] : []),
-                ...(quiz.stage === "reveal"
-                    ? [["next", quiz.position + 1 === quiz.total ? "Дуусгах" : "Дараагийн асуулт"]]
-                    : []),
-                ...(["question", "reveal"].includes(quiz.stage)
-                    ? [["finish", "Сорилыг эрт дуусгах"]]
-                    : []),
-            ].map(([action, label]) => (<button className="primary" key={action} disabled={busy} onClick={() => void run(async () => {
-                    await api("/admin/quiz/control", "POST", { action });
-                    await refresh();
-                })}>
-              {label}
-            </button>))}
-        </div>)}
-    </main>);
-}
 function Leaderboard({ state }: {
     state: AppState;
 }) {
@@ -687,11 +584,20 @@ function Leaderboard({ state }: {
     useEffect(() => {
         if (!state.released)
             return;
-        api<{
-            rows: typeof rows;
-        }>("/leaderboard")
-            .then((r) => setRows(r.rows))
-            .catch((e) => setError(e.message));
+        let live = true, pending = false;
+        const update = async () => {
+            if (pending) return;
+            pending = true;
+            try {
+                const r = await api<{ rows: typeof rows }>("/leaderboard");
+                if (live) { setRows(r.rows); setError(''); }
+            } catch (e) {
+                if (live) setError(e instanceof Error ? e.message : 'Онооны самбарыг авч чадсангүй.');
+            } finally { pending = false; }
+        };
+        void update();
+        const timer = setInterval(() => void update(), 5000);
+        return () => { live = false; clearInterval(timer); };
     }, [state.released]);
     if (!state.released)
         return (<Empty>
@@ -734,12 +640,29 @@ function Admin({ refreshApp, openQuiz, }: {
         type: "employee" | "facts" | "gift" | "question" | "password";
         id?: string;
     } | null>(null), [notice, setNotice] = useState("");
+    const [syncError, setSyncError] = useState('');
+    const [credentials, setCredentials] = useState('');
+    const [importCsv, setImportCsv] = useState('');
+    const [archivedRound, setArchivedRound] = useState<{ id: string; standings: import('./api').QuizStanding[] } | null>(null);
+    const loadSequence = useRef(0);
     const { busy, error, run } = useAction();
     const load = useCallback(async () => {
-        setData(await api<AdminData>("/admin/data"));
+        const sequence = ++loadSequence.current;
+        const value = await api<AdminData>("/admin/data");
+        if (sequence === loadSequence.current) setData(value);
     }, []);
     useEffect(() => {
-        void run(load);
+        let live = true, pending = false;
+        const update = async () => {
+            if (pending) return;
+            pending = true;
+            try { await load(); if (live) setSyncError(''); }
+            catch (e) { if (live) setSyncError(e instanceof Error ? e.message : 'Удирдлагын мэдээллийг авч чадсангүй.'); }
+            finally { pending = false; }
+        };
+        void update();
+        const timer = setInterval(() => void update(), 5000);
+        return () => { live = false; loadSequence.current++; clearInterval(timer); };
     }, [load]);
     const reload = async () => {
         await load();
@@ -747,10 +670,11 @@ function Admin({ refreshApp, openQuiz, }: {
     };
     if (!data)
         return (<Empty>
-        <ErrorNote message={error}/>
+        <ErrorNote message={error || syncError}/>
         <p>Удирдлагыг ачаалж байна…</p>
       </Empty>);
     const people = data.employees.filter((p) => p.role === "employee");
+    const registrationLocked = data.registrationLocked;
     const chosen = editing?.id;
     const employee = people.find((p) => p.id === chosen);
     const gift = data.gifts.find((p) => p.id === chosen);
@@ -775,13 +699,6 @@ function Admin({ refreshApp, openQuiz, }: {
             }
             if (editing.type === "gift")
                 await api("/admin/gifts" + (chosen ? "/" + chosen : ""), chosen ? "PUT" : "POST", f);
-            if (editing.type === "question")
-                await api("/admin/questions" + (chosen ? "/" + chosen : ""), chosen ? "PUT" : "POST", {
-                    ...f,
-                    answers: [f.answer0, f.answer1, f.answer2, f.answer3],
-                    seconds: Number(f.seconds),
-                    correct: Number(f.correct),
-                });
             setEditing(null);
             await reload();
         });
@@ -789,14 +706,14 @@ function Admin({ refreshApp, openQuiz, }: {
     return (<main className="admin-shell">
       <Header eyebrow="Зохион байгуулагч" title="Баярын удирдлага" intro="Бодит ажилтнууд, контент, оноо болон баталгаажуулалтыг удирдана."/>
       <div className="admin-tabs">
-        {["Тойм", "Ажилтнууд", "Сорил", "Бэлгүүд", "Нээлт"].map((t) => (<button key={t} className={t === tab ? "active" : ""} onClick={() => {
+        {["Тойм", "Ажилтнууд", "Сорил", "Бэлгүүд", "Нээлт", "Тохиргоо"].map((t) => (<button key={t} className={t === tab ? "active" : ""} onClick={() => {
                 setTab(t);
                 setEditing(null);
             }}>
             {t}
           </button>))}
       </div>
-      <ErrorNote message={error}/>
+      <ErrorNote message={error || syncError}/>
       {notice && (<p className="feedback success" role="status">
           {notice}
         </p>)}
@@ -817,7 +734,10 @@ function Admin({ refreshApp, openQuiz, }: {
               Хаах
             </button>
           </div>
-          <form key={editing.type + chosen} className="question-form" onSubmit={formSave}>
+          {editing.type === 'question' ? <QuizQuestionEditor key={chosen || 'new-question'} question={question} busy={busy} onSave={async values => {
+              await api('/admin/questions' + (chosen ? '/' + chosen : ''), chosen ? 'PUT' : 'POST', values);
+              setEditing(null); await reload();
+          }}/> : <form key={editing.type + chosen} className="question-form" onSubmit={formSave}>
             {editing.type === "employee" && (<>
                 <label>
                   Нэр
@@ -868,47 +788,10 @@ function Admin({ refreshApp, openQuiz, }: {
                   <textarea name="second_clue" defaultValue={gift?.second_clue} required minLength={5} maxLength={500}/>
                 </label>
               </>)}
-            {editing.type === "question" && (<>
-                <label>
-                  Асуулт
-                  <textarea name="question" defaultValue={question?.question} required minLength={5} maxLength={500}/>
-                </label>
-                <label>
-                  Ангилал
-                  <select name="category" defaultValue={question?.category || "newyear"}>
-                    <option value="newyear">Шинэ жилийн мэдлэг</option>
-                    <option value="company">Компанийн дурсамж</option>
-                  </select>
-                </label>
-                <div className="option-grid">
-                  {[0, 1, 2, 3].map((i) => (<label key={i}>
-                      Сонголт {i + 1}
-                      <input name={"answer" + i} defaultValue={question?.answers[i]} required maxLength={200}/>
-                    </label>))}
-                </div>
-                <div className="option-grid">
-                  <label>
-                    Зөв хариулт
-                    <select name="correct" defaultValue={question?.correct ?? 0}>
-                      {[0, 1, 2, 3].map((i) => (<option key={i} value={i}>
-                          Сонголт {i + 1}
-                        </option>))}
-                    </select>
-                  </label>
-                  <label>
-                    Хугацаа (секунд)
-                    <input name="seconds" type="number" min={10} max={120} defaultValue={question?.seconds || 20} required/>
-                  </label>
-                </div>
-                <label>
-                  Тайлбар
-                  <textarea name="explanation" defaultValue={question?.explanation} maxLength={1000}/>
-                </label>
-              </>)}
             <button className="primary" disabled={busy}>
               Хадгалах
             </button>
-          </form>
+          </form>}
         </section>)}
       {tab === "Тойм" && (<>
           <div className="admin-stats">
@@ -928,25 +811,30 @@ function Admin({ refreshApp, openQuiz, }: {
             </div>
             <div className="stat">
               <small>Quiz асуулт</small>
-              <strong>{data.questions.length} / 10</strong>
+              <strong>{data.questions.length}</strong>
             </div>
           </div>
           <section className="panel admin-card">
             <h2>Тоглоомоо бэлдэх</h2>
             <p>
-              Ажилтан бүрийн 3 баримт, ажилтны тоогоор бэлэг, эхлэх огноог эхлээд оруулна.
+              Доод тал нь 7 ажилтан, хүн бүрийн 3 баримт, ажилтны тоогоор бэлэг оруулна.
               Бэлтгэсний дараа хүн бүрт өөрөөс нь бусад 5 хүний асуулт болон эхний захианы хүлээн
               авагч оноогдоно.
             </p>
             <p>Бэлтгэсний дараа оролцогч, баримтыг өөрчлөхгүй.</p>
             <button className="primary" disabled={busy || data.settings.prepared} onClick={() => void run(async () => {
-                if (!confirm("Ажилтнууд болон баримтууд бэлэн үү? Оноолтыг буцаахгүй."))
+                if (!confirm("Ажилтнууд, гурван баримт болон бэлгүүд бэлэн үү? Бэлтгэсний дараа оролцогч нэмэх боломжгүй болно."))
                     return;
                 await api("/admin/prepare", "POST", {});
                 await reload();
             })}>
               {data.settings.prepared ? "Тоглоом бэлтгэгдсэн" : "Оноолтыг үүсгэж бэлдэх"}
             </button>
+            <button className="secondary" disabled={busy || !registrationLocked} onClick={() => void run(async () => {
+                if (!confirm('Оролцогчид үйлдэл хийгээгүй үед л оноолтыг цуцална. Бүх таск хаагдаж, оролцогч болон баримтыг дахин засах боломжтой болно. Үргэлжлүүлэх үү?')) return;
+                await api('/admin/unprepare', 'POST', {}); await reload(); setNotice('Оноолт цуцлагдлаа. Бүртгэл, контент хадгалагдсан.');
+            })}>Оноолтыг цуцалж засварлах</button>
+            <p>Хариулт, захиа, ноорог, бэлгийн оноолт эсвэл сорилын оролцоо үүссэн бол оноолтыг цуцлахгүй.</p>
           </section>
           <section className="panel admin-card">
             <h2>Зураг баталгаажуулах</h2>
@@ -957,10 +845,41 @@ function Admin({ refreshApp, openQuiz, }: {
       {tab === "Ажилтнууд" && (<section className="panel admin-card">
           <div className="card-title">
             <h2>Ажилтан · {people.length}</h2>
-            <button className="primary" disabled={data.settings.prepared} onClick={() => setEditing({ type: "employee" })}>
+            <button className="primary" disabled={registrationLocked || people.length >= 100} onClick={() => setEditing({ type: "employee" })}>
               Ажилтан нэмэх
             </button>
           </div>
+          <h3>Ажилтнуудыг CSV-ээр бөөнөөр нэмэх</h3>
+          <p>Нийт 100 хүртэл ажилтан. Өмнө бүртгэгдсэн имэйлийг алгасана. Баримтуудыг CSV-д эсвэл дараа нь оруулж болно.</p>
+          <label>CSV файл
+            <input type="file" accept=".csv,text/csv" disabled={busy || registrationLocked} onChange={e => {
+                const file = e.target.files?.[0];
+                if (file) void run(async () => {
+                    if (file.size > 200 * 1024) throw new Error('CSV файл 200 KB-аас бага байх ёстой.');
+                    setImportCsv(await file.text());
+                });
+            }}/>
+          </label>
+          <label>CSV мэдээлэл
+            <textarea rows={6} value={importCsv} onChange={e => setImportCsv(e.target.value)} disabled={busy || registrationLocked} placeholder={'name,email,department,fact1,fact2,fact3\nБат,bat@example.com,Санхүү,Баримт нэг,Баримт хоёр,Баримт гурав'}/>
+          </label>
+          <button className="primary" disabled={busy || registrationLocked || !importCsv.trim()} onClick={() => void run(async () => {
+              const result = await api<{ count: number; credentials: string }>('/admin/employees/import', 'POST', { csv: importCsv });
+              setCredentials(result.count ? result.credentials : ''); setImportCsv('');
+              setNotice(result.count + ' ажилтны эрх үүсгэлээ.'); await reload();
+          })}>CSV импортлох</button>
+          {registrationLocked && <p>Оноолт үүссэн тул оролцогч нэмэх, хасах боломжгүй. Нууц үгийг шинэчилж болно.</p>}
+          {credentials && <section className="panel">
+            <h3>Үүсгэсэн нэвтрэх мэдээлэл</h3>
+            <p>Энэ мэдээлэл зөвхөн одоо харагдана. Хадгалж аваад ажилтан бүрт өөрийнх нь эрхийг дамжуулна уу.</p>
+            <textarea aria-label="Үүсгэсэн нэвтрэх мэдээлэл" readOnly rows={6} value={credentials}/>
+            <button className="secondary" onClick={() => {
+                const url = URL.createObjectURL(new Blob(['\uFEFF' + credentials], { type: 'text/csv;charset=utf-8' }));
+                const a = document.createElement('a'); a.href = url; a.download = 'private-access.csv'; a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }}>CSV татах</button>
+            <button className="secondary" onClick={() => setCredentials('')}>Мэдээллийг нуух</button>
+          </section>}
           <div className="simple-list">
             {people.map((p) => (<div key={p.id}>
                 <span className="avatar">{p.name[0]}</span>
@@ -974,6 +893,10 @@ function Admin({ refreshApp, openQuiz, }: {
                   Нэр / Баримт
                 </button>
                 <button onClick={() => setEditing({ type: "password", id: p.id })}>Нууц үг</button>
+                <button disabled={busy || registrationLocked} onClick={() => void run(async () => {
+                    if (!confirm(p.name + ' ажилтны бүртгэлийг устгах уу?')) return;
+                    await api('/admin/employees/' + p.id, 'DELETE'); await reload();
+                })}>Устгах</button>
               </div>))}
           </div>
         </section>)}
@@ -998,19 +921,23 @@ function Admin({ refreshApp, openQuiz, }: {
                 <button disabled={!!g.assigned} onClick={() => setEditing({ type: "gift", id: g.id })}>
                   Засах
                 </button>
+                <button disabled={busy || !!g.assigned || (data.settings.prepared && data.gifts.length <= people.length)} onClick={() => void run(async () => {
+                    if (!confirm(g.label + ' бэлгийг устгах уу?')) return;
+                    await api('/admin/gifts/' + g.id, 'DELETE'); await reload();
+                })}>Устгах</button>
               </div>))}
           </div>
         </section>)}
       {tab === "Сорил" && (<section className="panel admin-card">
           <div className="card-title">
-            <h2>Сорил · {data.questions.length} / 10</h2>
-            <button className="primary" disabled={data.quiz.stage !== "lobby" || data.questions.length >= 10} onClick={() => setEditing({ type: "question" })}>
+            <h2>Сорил · {data.questions.length} асуулт</h2>
+            <button className="primary" disabled={data.quiz.stage !== "lobby"} onClick={() => setEditing({ type: "question" })}>
               Асуулт нэмэх
             </button>
           </div>
           <p>
-            Шинэ жилийн {data.questions.filter((q) => q.category === "newyear").length}/5 ·
-            Компанийн {data.questions.filter((q) => q.category === "company").length}/5
+            Шинэ жилийн {data.questions.filter((q) => q.category === "newyear").length} ·
+            Компанийн {data.questions.filter((q) => q.category === "company").length} · Асуултын тоо, ангиллын харьцааг өөрөө сонгоно.
           </p>
           <div className="question-list">
             {data.questions.map((q, i) => (<div key={q.id}>
@@ -1018,7 +945,7 @@ function Admin({ refreshApp, openQuiz, }: {
                 <span>
                   <strong>{q.question}</strong>
                   <small>
-                    {q.seconds} секунд · 10 оноо · Зөв: {q.answers[q.correct!]}
+                    {q.seconds} секунд · {q.points === 'double' ? 'Давхар' : q.points === 'none' ? 'Оноогүй' : 'Энгийн'} · {q.selection === 'multiple' ? 'Олон сонголт' : 'Нэг сонголт'} · Зөв: {(q.correctChoices ?? [q.correct ?? 0]).map(i => q.answers[i]).join(', ')}
                   </small>
                 </span>
                 <button disabled={data.quiz.stage !== "lobby"} onClick={() => setEditing({ type: "question", id: q.id })}>
@@ -1045,7 +972,18 @@ function Admin({ refreshApp, openQuiz, }: {
           <button className="primary" onClick={openQuiz}>
             Шууд сорил / Том дэлгэц →
           </button>
-          <p>Сорилыг дуусгасны дараа дахин эхлүүлэхгүй.</p>
+          <p>Сорил дууссаны дараа шинэ тойрог үүсгэн дахин тоглож болно. Өмнөх дүн хадгалагдана.</p>
+          <form className="question-form" key={data.quiz.roundId + ':' + data.quiz.leaderboardFirst} onSubmit={e => {
+              e.preventDefault(); const values = new FormData(e.currentTarget);
+              void run(async () => { await api('/admin/quiz/settings', 'PUT', { leaderboardFirst: Number(values.get('leaderboardFirst')) }); await reload(); });
+          }}>
+            <label>Эхний хэдэн асуултын дараа байр харуулах вэ? (0 = бүгд)
+              <input type="number" name="leaderboardFirst" min={0} max={1000} defaultValue={data.quiz.leaderboardFirst} disabled={data.quiz.stage !== 'lobby'} required/>
+            </label>
+            <button className="secondary" disabled={busy || data.quiz.stage !== 'lobby'}>Сорилын тохиргоо хадгалах</button>
+          </form>
+          {data.quiz.rounds.length ? <section><h3>Өмнөх тойргууд</h3>{data.quiz.rounds.map((round, i) => <p key={round.id}>Тойрог {data.quiz.rounds.length - i} · {new Date(round.finished).toLocaleString('mn-MN', { timeZone: 'Asia/Ulaanbaatar' })} · {round.maximum} боломжит оноо <button className="secondary" disabled={busy} onClick={() => void run(async () => setArchivedRound(await api('/admin/quiz/rounds/' + round.id)))}>Дүн харах</button></p>)}</section> : null}
+          {archivedRound ? <section className="panel"><h3>Өмнөх тойргийн дүн</h3><ol>{archivedRound.standings.map(row => <li key={row.id}>{row.rank}. {row.name} · {row.score} сорилын оноо · {row.grade} / 100</li>)}</ol><button className="secondary" onClick={() => setArchivedRound(null)}>Дүн хаах</button></section> : null}
         </section>)}
       {tab === "Нээлт" && (<section className="panel admin-card">
           <h2>Таск нээх / хаах</h2>
@@ -1081,6 +1019,28 @@ function Admin({ refreshApp, openQuiz, }: {
           </p>
           <p>Нууц захианы агуулга админд харагдахгүй.</p>
         </section>)}
+      {tab === 'Тохиргоо' && <section className="panel admin-card">
+        <h2>Баярын долоо хоногийн тохиргоо</h2>
+        <p>Цагууд Улаанбаатарын цагаар. Энд төлөвлөсөн огноо, цагаа хадгална. Даалгавруудыг «Нээлт» хэсгээс тус бүр гараар нээж, хаана.</p>
+        <form className="question-form" key={JSON.stringify(data.settings)} onSubmit={e => {
+            e.preventDefault(); const values = Object.fromEntries(new FormData(e.currentTarget));
+            void run(async () => {
+                await api('/admin/settings', 'PUT', values); await reload(); setNotice('Тохиргоо хадгалагдлаа.');
+            });
+        }}>
+          <label>Эхлэх огноо (даваа гараг)
+            <input name="start_date" type="date" required defaultValue={data.settings.start_date}/>
+          </label>
+          <label>Эхлэх цаг
+            <input name="opening_time" type="time" required defaultValue={data.settings.opening_time}/>
+          </label>
+          <label>Баасан гарагийн тайлал хийх цаг
+            <input name="friday_time" type="time" required defaultValue={data.settings.friday_time}/>
+          </label>
+          <button className="primary" disabled={busy}>Тохиргоо хадгалах</button>
+        </form>
+        <p>Оролцогч, баримт, бэлэг, сэжүүрийг тус тусын хэсгээс; сорилын асуулт, зөв хариулт, хугацааг «Сорил» хэсгээс тохируулна.</p>
+      </section>}
     </main>);
 }
 function Review({ gift, name, refresh, }: {
@@ -1280,7 +1240,7 @@ export default function App() {
     else if (page === "leaderboard")
         content = <Leaderboard state={state}/>;
     else if (page === "quiz")
-        content = <Quiz isAdmin={!!admin}/>;
+        content = <QuizGame isAdmin={!!admin}/>;
     else if (page === "letters")
         content = <Letters state={state} refresh={refresh}/>;
     else if (!state.settings.prepared)

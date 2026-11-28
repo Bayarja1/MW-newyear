@@ -36,6 +36,10 @@ export type Question = {
     question: string;
     answers: string[];
     correct?: number;
+    correctChoices?: number[];
+    selection: 'single' | 'multiple';
+    points: 'standard' | 'double' | 'none';
+    image?: string | null;
     explanation?: string;
     category: string;
     seconds: number;
@@ -103,18 +107,33 @@ export type AppState = {
 };
 export type LiveQuiz = {
     open: boolean;
-    stage: "lobby" | "question" | "reveal" | "final";
+    roundId: string;
+    version: number;
+    stage: 'lobby' | 'ready' | 'question' | 'reveal' | 'leaderboard' | 'final';
     position: number;
     total: number;
     deadline: number;
     serverNow: number;
     question: Question | null;
-    answer: number | null;
+    readyUntil: number;
+    choices: number[] | null;
+    hasJoined: boolean;
+    online: number;
     players: number;
     answered: number;
     score: number;
+    maximum: number;
+    eventScore: number;
+    result: { correct: boolean; points: number } | null;
+    counts: number[] | null;
+    standings: QuizStanding[];
+    leaderboardFirst: number;
+    showLeaderboard: boolean;
+    rounds: { id: string; started: number; finished: number; maximum: number }[];
 };
+export type QuizStanding = { id: string; name: string; department: string; score: number; rank: number; grade: number };
 export type AdminData = {
+    registrationLocked: boolean;
     access: TaskAccess[];
     settings: Settings;
     employees: (Person & {

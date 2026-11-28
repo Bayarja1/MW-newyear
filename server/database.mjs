@@ -70,6 +70,38 @@ export function openDatabase(directory) {
       );
       PRAGMA user_version=4; COMMIT;`);
     }
+    if (db.prepare('PRAGMA user_version').get().user_version < 5) {
+        // Rebuild the two CHECK-constrained tables without breaking existing answer FKs.
+        db.exec('PRAGMA foreign_keys=OFF');
+        try {
+            db.exec(`BEGIN IMMEDIATE;
+              CREATE TABLE questions_v5 (id TEXT PRIMARY KEY, question TEXT NOT NULL, answers TEXT NOT NULL,
+                correct INTEGER NOT NULL, explanation TEXT NOT NULL, category TEXT NOT NULL,
+                seconds INTEGER NOT NULL CHECK(seconds BETWEEN 5 AND 240), position INTEGER NOT NULL,
+                correct_choices TEXT NOT NULL DEFAULT '[]', selection TEXT NOT NULL DEFAULT 'single' CHECK(selection IN ('single','multiple')),
+                points TEXT NOT NULL DEFAULT 'standard' CHECK(points IN ('standard','double','none')), image BLOB);
+              INSERT INTO questions_v5(id,question,answers,correct,explanation,category,seconds,position,correct_choices)
+                SELECT id,question,answers,correct,explanation,category,seconds,position,'['||correct||']' FROM questions;
+              DROP TABLE questions; ALTER TABLE questions_v5 RENAME TO questions;
+              CREATE TABLE quiz_v5 (id INTEGER PRIMARY KEY CHECK(id=1), stage TEXT NOT NULL DEFAULT 'lobby'
+                CHECK(stage IN ('lobby','ready','question','reveal','leaderboard','final')),
+                position INTEGER NOT NULL DEFAULT 0, deadline INTEGER NOT NULL DEFAULT 0, question_ids TEXT NOT NULL DEFAULT '[]',
+                round_id TEXT NOT NULL, ready_until INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 0,
+                maximum INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0, leaderboard_first INTEGER NOT NULL DEFAULT 0);
+              INSERT INTO quiz_v5(id,stage,position,deadline,question_ids,round_id,maximum)
+                SELECT id,stage,position,deadline,question_ids,lower(hex(randomblob(16))),json_array_length(question_ids)*1000 FROM quiz;
+              DROP TABLE quiz; ALTER TABLE quiz_v5 RENAME TO quiz;
+              ALTER TABLE quiz_answers ADD COLUMN choices TEXT NOT NULL DEFAULT '[]';
+              ALTER TABLE quiz_answers ADD COLUMN points INTEGER NOT NULL DEFAULT 0;
+              UPDATE quiz_answers SET choices='['||choice||']',points=correct*1000;
+              CREATE TABLE quiz_rounds (id TEXT PRIMARY KEY, started INTEGER NOT NULL, finished INTEGER NOT NULL,
+                maximum INTEGER NOT NULL, questions TEXT NOT NULL, standings TEXT NOT NULL, answers TEXT NOT NULL);
+              CREATE TABLE quiz_results (round_id TEXT NOT NULL REFERENCES quiz_rounds(id), user_id TEXT NOT NULL REFERENCES users(id),
+                points INTEGER NOT NULL, maximum INTEGER NOT NULL, grade INTEGER NOT NULL, PRIMARY KEY(round_id,user_id));
+              PRAGMA user_version=5; COMMIT;`);
+        } catch (e) { db.exec('ROLLBACK'); throw e; }
+        finally { db.exec('PRAGMA foreign_keys=ON'); }
+    }
     const one = (sql, ...params) => db.prepare(sql).get(...params);
     const all = (sql, ...params) => db.prepare(sql).all(...params);
     const run = (sql, ...params) => db.prepare(sql).run(...params);

@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -24,6 +25,10 @@ test("real HTTP flow: authorization, scoring, privacy, gifts and synchronized qu
     const base = "http://127.0.0.1:" + app.server.address().port;
     let cookie = "";
     async function request(path, method = "GET", data, as = cookie) {
+        if (method === 'POST' && ['/quiz/join','/quiz/answer','/admin/quiz/control'].includes(path) && data) {
+            const q = one('SELECT round_id,version FROM quiz WHERE id=1');
+            data = { roundId: q.round_id, version: q.version, ...data, ...(data.choice !== undefined ? { choices: [data.choice] } : {}) };
+        }
         const upload = data instanceof Uint8Array;
         const response = await fetch(base + "/api" + path, {
             method,
@@ -102,7 +107,7 @@ test("real HTTP flow: authorization, scoring, privacy, gifts and synchronized qu
         const spin = await ok("/gifts/spin", "POST", {});
         assert.equal((await ok("/gifts/spin", "POST", {})).id, spin.id);
         assert.equal((await request("/gifts/" + spin.id + "/photo", "POST", new Uint8Array([1, 2, 3]))).status, 415);
-        const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+        const png = new Uint8Array(await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).png().toBuffer());
         await ok("/gifts/" + spin.id + "/photo", "POST", png);
         assert.equal((await ok("/state")).scores.gift, 0);
         cookie = adminCookie;
@@ -156,9 +161,12 @@ test("real HTTP flow: authorization, scoring, privacy, gifts and synchronized qu
                 seconds: 20,
             });
         await ok("/admin/tasks", "PUT", { task: "quiz", open: true });
-        await ok("/admin/quiz/control", "POST", { action: "start" });
         cookie = employeeCookie;
         await ok("/quiz/join", "POST", {});
+        cookie = adminCookie;
+        await ok("/admin/quiz/control", "POST", { action: "start" });
+        clock += 3000;
+        cookie = employeeCookie;
         for (let i = 0; i < 10; i++) {
             const q = await ok("/quiz");
             assert.equal(q.question.correct, undefined);
@@ -170,9 +178,12 @@ test("real HTTP flow: authorization, scoring, privacy, gifts and synchronized qu
             assert.equal((await ok("/quiz")).question.correct, 0);
             cookie = adminCookie;
             await ok("/admin/quiz/control", "POST", { action: "next" });
+            assert.equal((await ok('/quiz')).stage, 'leaderboard');
+            await ok('/admin/quiz/control', 'POST', { action: 'next' });
+            clock += 3000;
             cookie = employeeCookie;
         }
-        assert.equal((await ok("/quiz")).score, 100);
+        assert.equal((await ok("/quiz")).score, 10000);
         assert.equal((await ok("/quiz")).stage, "final");
         assert.equal(Object.values((await ok("/state")).scores).reduce((a, b) => a + b), 400);
         clock = Date.parse("2026-12-17T10:00:00+08:00");
@@ -248,12 +259,35 @@ test('existing ten-person assignments migrate to five without deleting answers',
         s.db.exec('ALTER TABLE mystery DROP COLUMN active; PRAGMA user_version=3');
         for (let i = 0; i < 10; i++)
             s.run('INSERT INTO mystery(id,player,target,position,chosen,correct) VALUES(?,?,?,?,?,?)', 'q' + i, 'u0', 'u' + (i + 1), i, i >= 8 ? 'u' + (i + 1) : null, i >= 8 ? 1 : null);
+        // Undo the v5 quiz additions before rerunning all migrations from v3.
+        s.run("INSERT INTO questions(id,question,answers,correct,explanation,category,seconds,position) VALUES('legacy-q','Legacy question','[\"Yes\",\"No\"]',0,'Legacy explanation','company',20,0)");
+        s.run("INSERT INTO quiz_answers(user_id,question_id,choice,correct,created) VALUES('u0','legacy-q',0,1,100)");
+        s.run("INSERT INTO quiz_players VALUES('u0',100)");
+        s.run("UPDATE quiz SET stage='final',question_ids='[\"legacy-q\"]'");
+        s.db.exec(`PRAGMA foreign_keys=OFF;
+          DROP TABLE quiz_results; DROP TABLE quiz_rounds;
+          ALTER TABLE quiz_answers DROP COLUMN points; ALTER TABLE quiz_answers DROP COLUMN choices;
+          ALTER TABLE questions DROP COLUMN image; ALTER TABLE questions DROP COLUMN points;
+          ALTER TABLE questions DROP COLUMN selection; ALTER TABLE questions DROP COLUMN correct_choices;
+          ALTER TABLE quiz DROP COLUMN leaderboard_first; ALTER TABLE quiz DROP COLUMN version;
+          ALTER TABLE quiz DROP COLUMN maximum; ALTER TABLE quiz DROP COLUMN started;
+          ALTER TABLE quiz DROP COLUMN ready_until; ALTER TABLE quiz DROP COLUMN round_id;
+          PRAGMA foreign_keys=ON;`);
         s.db.close();
         app = createApp({ dataDir: dir });
         assert.equal(app.store.all('SELECT * FROM mystery').length, 10);
         assert.equal(app.store.all('SELECT * FROM mystery WHERE active=1').length, 5);
         assert.equal(app.store.one('SELECT COUNT(*) AS n FROM mystery WHERE active=1 AND chosen IS NOT NULL').n, 2);
         assert.equal(app.score('u0').mystery, 40);
+        assert.equal(app.score('u0').quiz, 100);
+        assert.equal(app.store.one('SELECT points FROM quiz_answers').points, 1000);
+        assert.equal(app.store.one('SELECT choices FROM quiz_answers').choices, '[0]');
+        assert.equal(app.store.one('SELECT correct_choices FROM questions').correct_choices, '[0]');
+        assert.deepEqual(app.store.all('PRAGMA foreign_key_check'), []);
+        const { createQuiz } = await import('../server/quiz.mjs');
+        const engine = createQuiz(app.store, () => Date.now(), () => true, () => {});
+        assert.equal(engine.state({ id: 'u0', role: 'employee' }).score, 1000);
+        assert.equal(app.store.one('SELECT COUNT(*) n FROM quiz_rounds').n, 1);
     }
     finally {
         app.store.db.close();

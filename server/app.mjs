@@ -4,6 +4,9 @@ import { promisify } from "node:util";
 import { readFile, stat } from "node:fs/promises";
 import { resolve, extname, sep } from "node:path";
 import { openDatabase } from "./database.mjs";
+import { AccountError, assertRegistrationOpen, prepareImport, insertImport, accessCsv } from './people.mjs';
+import { normalizePhoto } from './photos.mjs';
+import { createQuiz, QuizError } from './quiz.mjs';
 const scrypt = promisify(scryptCb);
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 export async function hashPassword(password) {
@@ -54,11 +57,14 @@ async function body(req, limit = 32768) {
     }
     return Buffer.concat(chunks);
 }
-async function jsonBody(req) {
+async function jsonBody(req, limit) {
     if (!req.headers["content-type"]?.startsWith("application/json"))
         fail(415, "JSON хүсэлт шаардлагатай.");
     try {
-        return JSON.parse((await body(req)).toString());
+        const value = JSON.parse((await body(req, limit)).toString());
+        if (!value || typeof value !== 'object' || Array.isArray(value))
+            fail(400, 'JSON объект шаардлагатай.');
+        return value;
     }
     catch (e) {
         if (e.status)
@@ -103,6 +109,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
             fail(403, "Энэ таскийг зохион байгуулагч хаасан байна.");
         transaction(ensurePartners);
     }
+    const quizEngine = createQuiz(store, now, isOpen, gate);
     function score(id) {
         return {
             mystery: Number(one("SELECT COALESCE(SUM(correct),0)*20 AS n FROM mystery WHERE player=? AND active=1", id)
@@ -111,51 +118,10 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                 ? 100
                 : 0,
             letters: Math.min(100, Number(one("SELECT COUNT(*) AS n FROM letters WHERE sender=?", id).n) * 50),
-            quiz: Number(one("SELECT COALESCE(SUM(correct),0)*10 AS n FROM quiz_answers WHERE user_id=?", id).n),
+            quiz: quizEngine.eventScore(id),
         };
     }
-    function quizState(user) {
-        let q = one("SELECT * FROM quiz WHERE id=1");
-        if (q.stage === "question" && now() >= q.deadline) {
-            run("UPDATE quiz SET stage='reveal' WHERE id=1 AND stage='question'");
-            q = one("SELECT * FROM quiz WHERE id=1");
-        }
-        const ids = JSON.parse(q.question_ids);
-        const question = ids[q.position]
-            ? one("SELECT * FROM questions WHERE id=?", ids[q.position])
-            : null;
-        let safe = null;
-        if (question) {
-            safe = {
-                id: question.id,
-                question: question.question,
-                answers: JSON.parse(question.answers),
-                category: question.category,
-                seconds: question.seconds,
-            };
-            if (q.stage === "reveal" || q.stage === "final") {
-                safe.correct = question.correct;
-                safe.explanation = question.explanation;
-            }
-        }
-        return {
-            stage: q.stage,
-            open: isOpen("quiz"),
-            position: q.position,
-            total: ids.length,
-            deadline: q.deadline,
-            serverNow: now(),
-            question: isOpen("quiz") || user.role === "admin" ? safe : null,
-            answer: question
-                ? (one("SELECT choice FROM quiz_answers WHERE user_id=? AND question_id=?", user.id, question.id)?.choice ?? null)
-                : null,
-            players: Number(one("SELECT COUNT(*) AS n FROM quiz_players WHERE seen>?", now() - 20000).n),
-            answered: question
-                ? Number(one("SELECT COUNT(*) AS n FROM quiz_answers WHERE question_id=?", question.id).n)
-                : 0,
-            score: score(user.id).quiz,
-        };
-    }
+    const quizState = user => quizEngine.state(user);
     function state(user) {
         if (isOpen("letters") && !one("SELECT COUNT(*) AS n FROM partners").n)
             transaction(ensurePartners);
@@ -214,9 +180,11 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
         res.setHeader("Referrer-Policy", "same-origin");
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("X-Frame-Options", "DENY");
-        const path = new URL(req.url, "http://localhost").pathname;
         const method = req.method;
         try {
+            let path;
+            try { path = new URL(req.url, 'http://localhost').pathname; }
+            catch { fail(400, 'Хүсэлтийн хаяг буруу байна.'); }
             if (path === "/api/health")
                 return reply(res, { ok: true });
             if (path.startsWith("/api/")) {
@@ -235,20 +203,30 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                     const prior = attempts.get(key);
                     if (prior && prior.until > now() && prior.count >= 8)
                         fail(429, "Олон удаа оролдлоо. 15 минутын дараа дахин оролдоно уу.");
-                    if (attempts.size > 5000)
+                    if (attempts.size >= 5000)
                         for (const [k, v] of attempts)
-                            if (v.until < now())
+                            if (v.until <= now() && !v.pending)
                                 attempts.delete(k);
+                    if (!prior && attempts.size >= 5000)
+                        fail(429, 'Олон удаа оролдлоо. Түр хүлээнэ үү.');
+                    // Reserve an attempt before scrypt yields to other requests.
+                    const attempt = prior && prior.until > now() ? prior : { count: 0, pending: 0, until: now() + 900000 };
+                    attempt.count++;
+                    attempt.pending++;
+                    attempts.set(key, attempt);
                     const user = one("SELECT * FROM users WHERE username=? AND active=1", username);
                     const dummy = "00000000000000000000000000000000:" + "00".repeat(64);
-                    if (!(await verify(password, user?.password || dummy)) || !user) {
-                        attempts.set(key, {
-                            count: (prior && prior.until > now() ? prior.count : 0) + 1,
-                            until: now() + 900000,
-                        });
+                    let valid;
+                    try { valid = await verify(password, user?.password || dummy); }
+                    finally { attempt.pending--; }
+                    if (!valid || !user) {
                         fail(401, "Нэвтрэх нэр эсвэл нууц үг буруу байна.");
                     }
-                    attempts.delete(key);
+                    // An admin may reset a password or disable the account while hashing.
+                    const current = one('SELECT password,active FROM users WHERE id=?', user.id);
+                    if (!current?.active || current.password !== user.password)
+                        fail(401, 'Нэвтрэх мэдээлэл өөрчлөгдсөн. Дахин нэвтэрнэ үү.');
+                    if (!attempt.pending) attempts.delete(key);
                     const token = randomBytes(32).toString("hex");
                     run("DELETE FROM sessions WHERE expires<?", now());
                     run("INSERT INTO sessions VALUES(?,?,?)", sha(token), user.id, now() + 12 * 3600000);
@@ -298,6 +276,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                 if (method === "POST" && path === "/api/mystery/answer") {
                     gate("mystery");
                     const b = await jsonBody(req);
+                    gate('mystery');
                     const q = one("SELECT * FROM mystery WHERE id=? AND player=? AND active=1", str(b.id), user.id);
                     if (!q)
                         fail(404, "Асуулт олдсонгүй.");
@@ -344,21 +323,20 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         if (g.assigned !== user.id || !["clue", "retry"].includes(g.status))
                             fail(409, "Одоо зураг солих боломжгүй.");
                         const bytes = await body(req, 5 * 1024 * 1024);
-                        const jpg = bytes.length > 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
-                        const png = bytes.length > 8 &&
-                            bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-                        const webp = bytes.length > 12 &&
-                            bytes.subarray(0, 4).toString() === "RIFF" &&
-                            bytes.subarray(8, 12).toString() === "WEBP";
-                        if (!jpg && !png && !webp)
-                            fail(415, "JPG, PNG эсвэл WebP зураг оруулна уу.");
-                        run("UPDATE gifts SET photo=?,mime=?,status='pending',note='' WHERE id=?", bytes, jpg ? "image/jpeg" : png ? "image/png" : "image/webp", g.id);
+                        let photo;
+                        try { photo = await normalizePhoto(bytes); }
+                        catch { fail(415, 'Бүрэн, зөв JPG, PNG эсвэл WebP зураг оруулна уу.'); }
+                        // Uploading and decoding are async: enforce the current state again.
+                        gate('hunt');
+                        const changed = run("UPDATE gifts SET photo=?,mime='image/webp',status='pending',note='' WHERE id=? AND assigned=? AND status IN ('clue','retry')", photo, g.id, user.id);
+                        if (!changed.changes) fail(409, 'Бэлгийн төлөв өөрчлөгдсөн. Зураг солих боломжгүй.');
                         return reply(res, { ok: true });
                     }
                 }
                 if (path === "/api/letters/draft" && method === "PUT") {
                     lettersGate();
                     const b = await jsonBody(req);
+                    lettersGate();
                     const message = typeof b.message === "string" ? b.message : "";
                     if (message.length > 2000)
                         fail(400, "2000 хүртэл тэмдэгт бичнэ үү.");
@@ -368,6 +346,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                 if (path === "/api/letters" && method === "POST") {
                     lettersGate();
                     const b = await jsonBody(req);
+                    lettersGate();
                     const message = str(b.message, 10, 2000);
                     const recipient = str(b.recipient);
                     transaction(() => {
@@ -401,64 +380,81 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         fail(403, "Сорил хаалттай байна.");
                     return reply(res, quizState(user));
                 }
-                if (path === "/api/quiz/join" && method === "POST") {
-                    gate("quiz");
-                    if (user.role !== "employee")
-                        fail(403, "Ажилтны эрхээр оролцоно уу.");
-                    run("INSERT INTO quiz_players VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET seen=excluded.seen", user.id, now());
-                    return reply(res, quizState(user));
+                if (path === '/api/quiz/join' && method === 'POST') {
+                    if (user.role !== 'employee') fail(403, 'Ажилтны эрх шаардлагатай.');
+                    gate('quiz'); const b = await jsonBody(req);
+                    return reply(res, quizEngine.join(user, b));
                 }
-                if (path === "/api/quiz/answer" && method === "POST") {
-                    gate("quiz");
-                    const b = await jsonBody(req);
-                    const q = quizState(user);
-                    if (q.stage !== "question" || now() >= q.deadline)
-                        fail(409, "Хариулах хугацаа дууссан.");
-                    if (!q.question || b.id !== q.question.id)
-                        fail(409, "Асуулт солигдсон байна.");
-                    const choice = int(b.choice, 0, 3);
-                    if (!one("SELECT user_id FROM quiz_players WHERE user_id=?", user.id))
-                        fail(403, "Сорилд эхлээд нэгдэнэ үү.");
-                    if (one("SELECT choice FROM quiz_answers WHERE user_id=? AND question_id=?", user.id, b.id))
-                        fail(409, "Хариултаа илгээсэн байна.");
-                    const answer = one("SELECT correct FROM questions WHERE id=?", b.id);
-                    run("INSERT INTO quiz_answers VALUES(?,?,?,?,?)", user.id, b.id, choice, Number(answer.correct === choice), now());
-                    return reply(res, { ok: true });
+                if (path === '/api/quiz/answer' && method === 'POST') {
+                    gate('quiz'); const b = await jsonBody(req);
+                    return reply(res, quizEngine.answer(user, b));
+                }
+                const quizImage = path.match(/^\/api\/quiz\/questions\/([^/]+)\/image$/);
+                if (quizImage && method === 'GET') {
+                    if (user.role !== 'admin') {
+                        gate('quiz'); const q = quizEngine.advance();
+                        if (JSON.parse(q.question_ids)[q.position] !== quizImage[1]) fail(404, 'Зураг олдсонгүй.');
+                    }
+                    const row = one('SELECT image FROM questions WHERE id=?', quizImage[1]);
+                    if (!row?.image) fail(404, 'Зураг олдсонгүй.');
+                    res.writeHead(200, { 'Content-Type': 'image/webp' }); return res.end(Buffer.from(row.image));
                 }
                 if (path.startsWith("/api/admin/")) {
                     if (user.role !== "admin")
                         fail(403, "Зохион байгуулагчийн эрх шаардлагатай.");
+                    const archivedRound = path.match(/^\/api\/admin\/quiz\/rounds\/([^/]+)$/);
+                    if (archivedRound && method === 'GET') {
+                        const row = one('SELECT id,started,finished,maximum,standings FROM quiz_rounds WHERE id=?', archivedRound[1]);
+                        if (!row) fail(404, 'Тойргийн дүн олдсонгүй.');
+                        return reply(res, { ...row, standings: JSON.parse(row.standings) });
+                    }
                     if (method === "GET" && path === "/api/admin/data") {
                         return reply(res, {
                             settings: settings(),
+                            registrationLocked: !!settings().prepared || !!one('SELECT COUNT(*) n FROM partners').n,
                             access: taskAccess(),
                             employees: all("SELECT id,username,name,department,role,active,facts FROM users ORDER BY name").map((u) => ({ ...u, facts: JSON.parse(u.facts) })),
                             gifts: all("SELECT id,label,clue,second_clue,assigned,status,note,photo IS NOT NULL AS hasPhoto FROM gifts ORDER BY label"),
-                            questions: all("SELECT * FROM questions ORDER BY position").map((q) => ({
-                                ...q,
-                                answers: JSON.parse(q.answers),
+                            questions: all("SELECT * FROM questions ORDER BY position").map(({ image, correct_choices, ...q }) => ({
+                                ...q, answers: JSON.parse(q.answers), correctChoices: quizEngine.correctChoices({ ...q, correct_choices }),
+                                image: image ? '/api/quiz/questions/' + q.id + '/image' : null,
                             })),
                             quiz: quizState(user),
                         });
                     }
                     if (method === "POST" && path === "/api/admin/employees") {
-                        if (settings().prepared)
-                            fail(409, "Тоглоом бэлтгэсний дараа ажилтан нэмж болохгүй.");
-                        if (one("SELECT COUNT(*) AS n FROM partners").n)
-                            fail(409, "Захианы оноолт үүссэн тул ажилтан нэмж болохгүй.");
-                        if (employees().length >= 100)
-                            fail(400, "100 ажилтан бүртгэгдсэн байна.");
+                        assertRegistrationOpen(store);
                         const b = await jsonBody(req);
                         const username = str(b.username, 3, 80).toLowerCase();
-                        if (!/^[a-z0-9._@-]+$/.test(username))
+                        if (!/^[a-z0-9._+@-]+$/.test(username))
                             fail(400, "Нэвтрэх нэрийг латин үсгээр оруулна уу.");
                         if (one("SELECT id FROM users WHERE username=?", username))
                             fail(409, "Нэвтрэх нэр давхардсан.");
                         const hash = await hashPassword(str(b.password, 10, 128));
-                        run("INSERT INTO users(id,username,name,department,role,password) VALUES(?,?,?,?,'employee',?)", randomUUID(), username, str(b.name, 2, 100), str(b.department || "—", 1, 100), hash);
+                        transaction(() => {
+                            assertRegistrationOpen(store);
+                            if (one('SELECT id FROM users WHERE username=?', username)) fail(409, 'Нэвтрэх нэр давхардсан.');
+                            run("INSERT INTO users(id,username,name,department,role,password) VALUES(?,?,?,?,'employee',?)", randomUUID(), username, str(b.name, 2, 100), str(b.department || "—", 1, 100), hash);
+                        });
                         return reply(res, { ok: true }, 201);
                     }
+                    if (method === 'POST' && path === '/api/admin/employees/import') {
+                        const b = await jsonBody(req, 256 * 1024);
+                        const records = await prepareImport(b.csv, store, hashPassword);
+                        insertImport(store, records);
+                        return reply(res, { count: records.length, credentials: accessCsv(records) }, 201);
+                    }
                     const ep = path.match(/^\/api\/admin\/employees\/([^/]+)$/);
+                    if (ep && method === 'DELETE') {
+                        transaction(() => {
+                            assertRegistrationOpen(store, 0);
+                            if (!one("SELECT id FROM users WHERE id=? AND role='employee'", ep[1])) fail(404, 'Ажилтан байхгүй.');
+                            run('DELETE FROM sessions WHERE user_id=?', ep[1]);
+                            run('DELETE FROM drafts WHERE sender=?', ep[1]);
+                            run('DELETE FROM users WHERE id=?', ep[1]);
+                        });
+                        return reply(res, { ok: true });
+                    }
                     if (ep && method === "PUT") {
                         const b = await jsonBody(req);
                         const target = one("SELECT * FROM users WHERE id=?", ep[1]);
@@ -513,6 +509,21 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         });
                         return reply(res, { ok: true });
                     }
+                    if (path === '/api/admin/unprepare' && method === 'POST') {
+                        transaction(() => {
+                            const activity = one('SELECT COUNT(*) n FROM mystery WHERE chosen IS NOT NULL').n
+                                + one('SELECT COUNT(*) n FROM letters').n + one('SELECT COUNT(*) n FROM drafts').n
+                                + one('SELECT COUNT(*) n FROM gifts WHERE assigned IS NOT NULL').n
+                                + one('SELECT COUNT(*) n FROM quiz_players').n + one('SELECT COUNT(*) n FROM quiz_answers').n
+                                + one('SELECT COUNT(*) n FROM quiz_rounds').n;
+                            if (activity || one('SELECT stage FROM quiz WHERE id=1').stage !== 'lobby')
+                                fail(409, 'Оролцогчид үйлдэл хийсэн тул оноолтыг цуцлахгүй.');
+                            run('DELETE FROM mystery'); run('DELETE FROM partners');
+                            run('UPDATE settings SET prepared=0 WHERE id=1');
+                            run('UPDATE task_controls SET opened=0');
+                        });
+                        return reply(res, { ok: true });
+                    }
                     if (path === "/api/admin/settings" && method === "PUT") {
                         const b = await jsonBody(req);
                         const date = str(b.start_date, 10, 10);
@@ -543,13 +554,22 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         return reply(res, { access: taskAccess() });
                     }
                     if (path === "/api/admin/gifts" && method === "POST") {
+                        const b = await jsonBody(req);
                         if (one("SELECT COUNT(*) AS n FROM gifts").n >= 100)
                             fail(400, "100 бэлэг бүртгэгдсэн байна.");
-                        const b = await jsonBody(req);
                         run("INSERT INTO gifts(id,label,clue,second_clue) VALUES(?,?,?,?)", randomUUID(), str(b.label, 1, 100), str(b.clue, 5, 500), str(b.second_clue, 5, 500));
                         return reply(res, { ok: true }, 201);
                     }
                     const gp = path.match(/^\/api\/admin\/gifts\/([^/]+)$/);
+                    if (gp && method === 'DELETE') {
+                        const g = one('SELECT assigned FROM gifts WHERE id=?', gp[1]);
+                        if (!g) fail(404, 'Бэлэг байхгүй.');
+                        if (g.assigned) fail(409, 'Оноогдсон бэлгийг устгахгүй.');
+                        if (settings().prepared && one('SELECT COUNT(*) n FROM gifts').n <= employees().length)
+                            fail(409, 'Ажилтан бүрт нэг бэлэг үлдээх шаардлагатай.');
+                        run('DELETE FROM gifts WHERE id=?', gp[1]);
+                        return reply(res, { ok: true });
+                    }
                     if (gp && method === "PUT") {
                         const b = await jsonBody(req);
                         const g = one("SELECT * FROM gifts WHERE id=?", gp[1]);
@@ -582,23 +602,36 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                             run("DELETE FROM questions WHERE id=?", qp[1]);
                             return reply(res, { ok: true });
                         }
-                        const b = await jsonBody(req);
-                        if (!Array.isArray(b.answers) || b.answers.length !== 4)
-                            fail(400, "Дөрвөн хариулт оруулна уу.");
-                        const answers = b.answers.map((a) => str(a, 1, 200));
-                        if (new Set(answers).size !== 4)
-                            fail(400, "Хариултууд ялгаатай байх ёстой.");
-                        const question = str(b.question, 5, 500), correct = int(b.correct, 0, 3), seconds = int(b.seconds, 10, 120), explanation = str(b.explanation, 0, 1000);
-                        if (!["newyear", "company"].includes(b.category))
-                            fail(400, "Ангилал сонгоно уу.");
-                        if (method === "PUT")
-                            run("UPDATE questions SET question=?,answers=?,correct=?,seconds=?,explanation=?,category=? WHERE id=?", question, JSON.stringify(answers), correct, seconds, explanation, b.category, qp[1]);
-                        else {
-                            if (one("SELECT COUNT(*) AS n FROM questions").n >= 10)
-                                fail(400, "10 асуулт бүртгэгдсэн байна.");
-                            run("INSERT INTO questions VALUES(?,?,?,?,?,?,?,?)", randomUUID(), question, JSON.stringify(answers), correct, explanation, b.category, seconds, Number(one("SELECT COALESCE(MAX(position),-1)+1 AS n FROM questions").n));
+                        const b = await jsonBody(req, 8 * 1024 * 1024);
+                        if (!Array.isArray(b.answers) || b.answers.length < 2 || b.answers.length > 8)
+                            fail(400, '2–8 хариулт оруулна уу.');
+                        const answers = b.answers.map(a => str(a, 1, 200));
+                        if (new Set(answers).size !== answers.length) fail(400, 'Хариултууд ялгаатай байх ёстой.');
+                        const choices = b.correctChoices ?? [b.correct];
+                        const selection = b.selection ?? 'single', points = b.points ?? 'standard';
+                        if (!['single','multiple'].includes(selection) || !['standard','double','none'].includes(points)) fail(400, 'Сонголт эсвэл онооны горим буруу.');
+                        if (!Array.isArray(choices) || !choices.length || new Set(choices).size !== choices.length || choices.some(i => !Number.isInteger(i) || i < 0 || i >= answers.length) || (selection === 'single' && choices.length !== 1)) fail(400, 'Зөв хариултуудыг сонгоно уу.');
+                        const question = str(b.question, 5, 500), seconds = int(b.seconds, 5, 240), explanation = str(b.explanation ?? '', 0, 1000);
+                        const category = b.category ?? 'general';
+                        if (!['newyear','company','general'].includes(category)) fail(400, 'Ангилал сонгоно уу.');
+                        let image = b.removeImage === true ? null : undefined;
+                        if (b.imageData !== undefined) {
+                            if (typeof b.imageData !== 'string' || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(b.imageData)) fail(415, 'Зургийн утга буруу.');
+                            const bytes = Buffer.from(b.imageData.slice(b.imageData.indexOf(',') + 1), 'base64');
+                            if (bytes.length > 5 * 1024 * 1024) fail(413, 'Зураг 5 MB хүртэл байна.');
+                            try { image = await normalizePhoto(bytes); } catch { fail(415, 'Бүрэн, зөв JPG, PNG эсвэл WebP зураг оруулна уу.'); }
                         }
-                        return reply(res, { ok: true });
+                        const latestQuiz = one('SELECT stage,round_id FROM quiz WHERE id=1');
+                        if (latestQuiz.stage !== 'lobby' || latestQuiz.round_id !== quiz.round_id) fail(409, 'Сорилын тойрог өөрчлөгдсөн тул асуултыг дахин хадгална уу.');
+                        const id = qp[1] || randomUUID();
+                        transaction(() => {
+                            if (qp[1]) {
+                                if (!one('SELECT id FROM questions WHERE id=?', id)) fail(404, 'Асуулт байхгүй.');
+                                run('UPDATE questions SET question=?,answers=?,correct=?,seconds=?,explanation=?,category=?,correct_choices=?,selection=?,points=? WHERE id=?', question, JSON.stringify(answers), choices[0], seconds, explanation, category, JSON.stringify(choices), selection, points, id);
+                            } else run('INSERT INTO questions(id,question,answers,correct,explanation,category,seconds,position,correct_choices,selection,points) VALUES(?,?,?,?,?,?,?,?,?,?,?)', id, question, JSON.stringify(answers), choices[0], explanation, category, seconds, Number(one('SELECT COALESCE(MAX(position),-1)+1 n FROM questions').n), JSON.stringify(choices), selection, points);
+                            if (image !== undefined) run('UPDATE questions SET image=? WHERE id=?', image, id);
+                        });
+                        return reply(res, { ok: true, id });
                     }
                     if (path === "/api/admin/questions/reorder" && method === "PATCH") {
                         const b = await jsonBody(req);
@@ -613,44 +646,15 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         transaction(() => b.ids.forEach((id, i) => run("UPDATE questions SET position=? WHERE id=?", i, id)));
                         return reply(res, { ok: true });
                     }
-                    if (path === "/api/admin/quiz/control" && method === "POST") {
-                        gate("quiz");
+                    if (path === '/api/admin/quiz/settings' && method === 'PUT') {
                         const b = await jsonBody(req);
-                        const current = quizState(user);
-                        if (b.action === "start") {
-                            if (current.stage !== "lobby")
-                                fail(409, "Сорил аль хэдийн эхэлсэн.");
-                            const qs = all("SELECT * FROM questions ORDER BY position");
-                            if (qs.length !== 10 ||
-                                qs.filter((q) => q.category === "newyear").length !== 5 ||
-                                qs.filter((q) => q.category === "company").length !== 5)
-                                fail(400, "Шинэ жилийн 5, компанийн 5 асуулт бэлдэнэ үү.");
-                            run("UPDATE quiz SET stage='question',position=0,deadline=?,question_ids=? WHERE id=1", now() + qs[0].seconds * 1000, JSON.stringify(qs.map((q) => q.id)));
-                        }
-                        else if (b.action === "reveal") {
-                            if (current.stage !== "question")
-                                fail(409, "Идэвхтэй асуулт байхгүй.");
-                            run("UPDATE quiz SET stage='reveal' WHERE id=1");
-                        }
-                        else if (b.action === "next") {
-                            if (current.stage !== "reveal")
-                                fail(409, "Эхлээд хариултыг нээнэ үү.");
-                            const qs = JSON.parse(one("SELECT question_ids FROM quiz WHERE id=1").question_ids);
-                            if (current.position + 1 >= qs.length)
-                                run("UPDATE quiz SET stage='final' WHERE id=1");
-                            else {
-                                const next = one("SELECT seconds FROM questions WHERE id=?", qs[current.position + 1]);
-                                run("UPDATE quiz SET stage='question',position=position+1,deadline=? WHERE id=1", now() + next.seconds * 1000);
-                            }
-                        }
-                        else if (b.action === "finish") {
-                            if (!["question", "reveal"].includes(current.stage))
-                                fail(409, "Сорил эхлээгүй эсвэл дууссан байна.");
-                            run("UPDATE quiz SET stage='final' WHERE id=1");
-                        }
-                        else
-                            fail(400, "Үйлдэл буруу.");
-                        return reply(res, quizState(user));
+                        if (one('SELECT stage FROM quiz WHERE id=1').stage !== 'lobby') fail(409, 'Тохиргоог шинэ тойргийн өмнө өөрчилнө үү.');
+                        run('UPDATE quiz SET leaderboard_first=?,version=version+1 WHERE id=1', int(b.leaderboardFirst, 0, 1000));
+                        return reply(res, { ok: true });
+                    }
+                    if (path === '/api/admin/quiz/control' && method === 'POST') {
+                        gate('quiz'); const b = await jsonBody(req);
+                        return reply(res, quizEngine.control(b, user));
                     }
                 }
                 fail(404, "Хүсэлт олдсонгүй.");
@@ -688,7 +692,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
         }
         catch (e) {
             if (!res.headersSent)
-                reply(res, { error: e.status ? e.message : "Серверийн алдаа гарлаа." }, e.status || 500);
+                reply(res, { error: e instanceof HttpError || e instanceof AccountError || e instanceof QuizError ? e.message : "Серверийн алдаа гарлаа." }, e.status || 500);
             else
                 res.end();
             if (!e.status)
