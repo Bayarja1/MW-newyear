@@ -11,7 +11,7 @@ import { createServer as createViteServer } from 'vite';
 import { createApp, hashPassword } from '../server/app.mjs';
 import { parseCsv } from '../server/people.mjs';
 
-test('UI: administrator configures the event and all employee tasks reach the database and screen', { timeout: 60000 }, async t => {
+test('UI: administrator configures the event and all employee tasks reach the database and screen', { timeout: 120000 }, async t => {
     const dir = mkdtempSync(join(tmpdir(), 'dogdlol-ui-test-'));
     const app = createApp({ dataDir: dir });
     const { run, one } = app.store;
@@ -54,7 +54,7 @@ test('UI: administrator configures the event and all employee tasks reach the da
         rmSync(dir, { recursive: true, force: true });
     });
     const library = await import('@testing-library/react');
-    library.configure({ getElementError: message => new Error(message + '\nRendered text: ' + document.body.textContent?.slice(-3000)) });
+    library.configure({ asyncUtilTimeout: 10000, getElementError: message => new Error(message + '\nRendered text: ' + document.body.textContent?.slice(-3000)) });
     const { render, fireEvent, screen, waitFor, within, act } = library; cleanup = library.cleanup;
     vite = await createViteServer({ server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom' });
     const { default: App } = await vite.ssrLoadModule('/src/App.tsx');

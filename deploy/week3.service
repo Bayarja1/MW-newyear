@@ -1,0 +1,28 @@
+[Unit]
+Description=Week3 New Year application
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=cloudmn
+Group=cloudmn
+WorkingDirectory=/home/cloudmn/WebWorks/MW-newyear
+EnvironmentFile=/etc/week3.env
+# Build the pushed frontend whenever the service is started or restarted.
+ExecStartPre=/home/cloudmn/.nvm/versions/node/v22.23.2/bin/node node_modules/vite/bin/vite.js build
+ExecStart=/home/cloudmn/.nvm/versions/node/v22.23.2/bin/node server/index.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=120
+TimeoutStopSec=30
+KillSignal=SIGTERM
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+SyslogIdentifier=week3
+
+[Install]
+WantedBy=multi-user.target
