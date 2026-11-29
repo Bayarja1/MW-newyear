@@ -117,6 +117,9 @@ export function openDatabase(directory) {
     if (db.prepare('PRAGMA user_version').get().user_version < 10) {
         db.exec("BEGIN IMMEDIATE; CREATE TABLE mystery_sessions (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, started_at INTEGER NOT NULL, deadline INTEGER NOT NULL); PRAGMA user_version=10; COMMIT;");
     }
+    if (db.prepare('PRAGMA user_version').get().user_version < 11) {
+        db.exec("BEGIN IMMEDIATE; ALTER TABLE settings ADD COLUMN mystery_answers_revealed INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=11; COMMIT;");
+    }
     const one = (sql, ...params) => db.prepare(sql).get(...params);
     const all = (sql, ...params) => db.prepare(sql).all(...params);
     const run = (sql, ...params) => db.prepare(sql).run(...params);

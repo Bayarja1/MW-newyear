@@ -69,6 +69,7 @@ export type Settings = {
     friday_time: string;
     prepared: boolean;
     mysteryPrepared?: boolean;
+    mysteryAnswersRevealed?: boolean;
     huntPrepared?: boolean;
     released?: boolean;
 };
@@ -90,6 +91,7 @@ export type AppState = {
         position: number;
         chosen: string | null;
         correct: number | null;
+        targetName?: string | null;
         facts: string[];
         photo: string | null;
     }[];
@@ -126,6 +128,7 @@ export type AdminData = {
     registrationLocked: boolean;
     access: TaskAccess[];
     settings: Settings;
+    mysteryAnswers: { player: string; target: string; position: number; correct: number | null; chosen: string | null }[];
     employees: (Person & {
         username: string;
         role: string;

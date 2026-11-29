@@ -57,6 +57,7 @@ const tasks: {
 const taskOpen = (state: AppState, key: TaskKey) => state.access.some((a) => a.task === key && a.open);
 const visiblePage = (state: AppState, page: Page) => page === "home" ||
     page === "profile" ||
+    (page === "mystery" && !!state.settings.mysteryAnswersRevealed) ||
     (page === "admin"
         ? state.me.role === "admin"
         : state.me.role === "admin" ||
@@ -219,21 +220,22 @@ function Mystery({ state, refresh }: {
     refresh: () => Promise<void>;
 }) {
     const [query, setQuery] = useState(""), [chosen, setChosen] = useState(""), [result, setResult] = useState<boolean | null>(null);
-    const [earned, setEarned] = useState(0);
     const [session, setSession] = useState<{ deadline: number; offset: number } | null>(null);
     const [sessionError, setSessionError] = useState("");
     const [clock, setClock] = useState(Date.now());
+    const [scoreNow, setScoreNow] = useState(state.scores.mystery);
     const { busy, error, run } = useAction();
     const [activeId, setActiveId] = useState(() => state.mystery.find((q) => q.chosen === null)?.id);
     const current = state.mystery.find((q) => q.id === activeId);
     const answered = state.mystery.filter((q) => q.chosen !== null).length;
     useEffect(() => {
+        if (state.settings.mysteryAnswersRevealed) return;
         let live = true;
         void api<{ deadline: number; serverNow: number }>("/mystery/session").then(value => {
             if (live) setSession({ deadline: value.deadline, offset: value.serverNow - Date.now() });
         }).catch(e => { if (live) setSessionError(e instanceof Error ? e.message : "Хугацаа эхлүүлж чадсангүй."); });
         return () => { live = false; };
-    }, []);
+    }, [state.settings.mysteryAnswersRevealed]);
     useEffect(() => {
         const interval = window.setInterval(() => setClock(Date.now()), 1000);
         return () => window.clearInterval(interval);
@@ -241,13 +243,24 @@ function Mystery({ state, refresh }: {
     const remaining = session ? Math.max(0, session.deadline - (clock + session.offset)) : null;
     const secondsLeft = remaining === null ? null : Math.ceil(remaining / 1000);
     const expired = secondsLeft === 0;
+    useEffect(() => setScoreNow(state.scores.mystery), [state.scores.mystery]);
+    useEffect(() => { if (expired) void refresh(); }, [expired]);
+    const answerKey = state.settings.mysteryAnswersRevealed ? <ol className="facts">{state.mystery.map((item, index) => <li key={item.id}><b>{String(index + 1).padStart(2, '0')}</b><span>Зөв хариулт: <strong>{item.targetName}</strong>{item.chosen ? ` · Таны сонголт: ${state.employees.find(person => person.id === item.chosen)?.name ?? '—'}` : ' · Хариулаагүй'}</span></li>)}</ol> : null;
     if (!state.mystery.length)
         return <Empty>Зохион байгуулагч ажилтнуудын баримтыг бэлдэж байна.</Empty>;
+    if (state.settings.mysteryAnswersRevealed)
+        return (<main className="page-shell"><Header eyebrow="Зөв хариу нээгдлээ" title="Энэ хэн бэ? · хариу" intro={`Таны дүн: ${scoreText(scoreNow)} / 100 оноо`}/><section className="panel empty-state">{answerKey}</section></main>);
     if (!current)
         return (<Empty>
         <h2>Бүх {state.mystery.length} ажилтныг таалаа!</h2>
-        <p>Таны оноо: {scoreText(state.scores.mystery)} / 100</p>
+        <p>Таны оноо: {scoreText(scoreNow)} / 100</p>
+        {answerKey}
       </Empty>);
+    if (expired)
+        return (<main className="page-shell">
+          <Header eyebrow="Даалгавар дууслаа" title="20 минут дууслаа" intro="Хариултыг илгээх хугацаа хаагдсан."/>
+          <section className="panel empty-state"><h2>Таны дүн</h2><p className="score-display">{scoreText(scoreNow)} / 100 оноо</p><p>Аль ажилтан ямар case байсан зөв хариуг зохион байгуулагч нээсний дараа харуулна.</p>{answerKey}</section>
+        </main>);
     return (<main className="page-shell">
       <Header eyebrow="100 хүртэл оноо · 20 минут" title="Энэ хэн бэ?" intro="Бага насны зураг, хоёр баримтаар бусад бүх ажилтныг нэг нэг удаа таагаарай."/>
       <div className="game-layout">
@@ -273,7 +286,7 @@ function Mystery({ state, refresh }: {
         <section className="answer-panel panel">
           <div className="progress-label">
             <strong>{answered} / {state.mystery.length} хариулсан</strong>
-            <span>{scoreText(state.scores.mystery)} оноо</span>
+            <span>{scoreText(scoreNow)} / 100 оноо</span>
           </div>
           <input placeholder="Ажилтан хайх" value={query} onChange={(e) => setQuery(e.target.value)}/>
           <div className="employee-list">
@@ -290,9 +303,9 @@ function Mystery({ state, refresh }: {
           <ErrorNote message={error || sessionError}/>
           {expired && <p className="feedback error">20 минут дууслаа. Хариулт илгээх хугацаа хаагдсан.</p>}
           {result !== null ? (<>
-              <p className={`feedback ${result ? "success" : "error"}`}>
-                {result ? `Зөв хариуллаа! +${scoreText(earned)} оноо` : "Энэ удаа таарсангүй."}
-              </p>
+              <p className="feedback success">Хариулт бүртгэгдлээ.</p>
+              <p>Таны одоогийн дүн: <strong>{scoreText(scoreNow)} / 100 оноо</strong></p>
+              {state.settings.mysteryAnswersRevealed && current.targetName && <p>Зөв хариулт: <strong>{current.targetName}</strong></p>}
               <button className="primary" onClick={() => void run(async () => {
                 setActiveId(state.mystery.find((q) => q.chosen === null && q.id !== activeId)?.id);
                 await refresh();
@@ -304,14 +317,13 @@ function Mystery({ state, refresh }: {
               </button>
             </>) : (<button className="primary wide" disabled={!chosen || busy || !session || !!sessionError || expired || !taskOpen(state, "mystery")} onClick={() => void run(async () => {
                 const r = await api<{
-                    correct: boolean;
-                    points: number;
+                    score: number;
                 }>("/mystery/answer", "POST", {
                     id: current.id,
                     chosen,
                 });
-                setResult(r.correct);
-                setEarned(r.points);
+                setResult(true);
+                setScoreNow(r.score);
             })}>
               Хариултаа илгээх
             </button>)}
@@ -856,6 +868,16 @@ function Admin({ refreshApp, openQuiz, }: {
           <p>
             Хаахад оноо, илгээсэн мэдээлэл устахгүй.
           </p>
+          <section className="panel admin-card">
+            <h2>“Энэ хэн бэ?” зөв хариу</h2>
+            <p>Тоглогчид хариултаа илгээхэд зөв хариуг харахгүй, зөвхөн авсан оноогоо харна. Энэ товчийг дарвал бүх ажилтанд зөв хариу нээгдэнэ.</p>
+            <button className="primary" disabled={busy || !data.settings.mysteryPrepared || !!data.settings.mysteryAnswersRevealed} onClick={() => void run(async () => {
+                if (!confirm('Зөв хариуг бүх ажилтанд харуулах уу? Нээсний дараа буцааж нуухгүй.')) return;
+                await api('/admin/mystery/reveal', 'POST', {}); await reload();
+                setNotice('“Энэ хэн бэ?” тоглоомын зөв хариу ажилтнуудад нээгдлээ.');
+            })}>{data.settings.mysteryAnswersRevealed ? 'Зөв хариу нээгдсэн' : 'Зөв хариуг харуулах'}</button>
+            {data.settings.mysteryAnswersRevealed && <ol>{data.mysteryAnswers.map((answer, index) => <li key={`${answer.player}-${answer.position}-${index}`}><strong>{answer.player}</strong> · {answer.position + 1}-р case: <strong>{answer.target}</strong>{answer.chosen ? ` · Сонгосон: ${answer.chosen} (${answer.correct ? 'зөв' : 'буруу'})` : ' · Хариулаагүй'}</li>)}</ol>}
+          </section>
         </section>)}
       {tab === 'Тохиргоо' && <section className="panel admin-card">
         <h2>Баярын долоо хоногийн тохиргоо</h2>

@@ -143,11 +143,12 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
         const c = settings();
         const list = employees();
         const gift = one("SELECT id,label,clue,second_clue,branch,status,note,photo IS NOT NULL AS hasPhoto FROM gifts WHERE assigned=?", user.id);
-        const mystery = all("SELECT m.id,m.position,m.chosen,m.correct,u.facts,u.childhood_photo IS NOT NULL AS hasPhoto FROM mystery m JOIN users u ON u.id=m.target WHERE m.player=? AND m.active=1 ORDER BY m.position", user.id).map((q) => ({
+        const mystery = all("SELECT m.id,m.position,m.chosen,m.correct,u.name AS targetName,u.facts,u.childhood_photo IS NOT NULL AS hasPhoto FROM mystery m JOIN users u ON u.id=m.target WHERE m.player=? AND m.active=1 ORDER BY m.position", user.id).map((q) => ({
             id: q.id,
             position: q.position,
             chosen: q.chosen,
-            correct: q.correct,
+            correct: c.mystery_answers_revealed ? q.correct : null,
+            targetName: c.mystery_answers_revealed ? q.targetName : null,
             facts: JSON.parse(q.facts).slice(0, 2),
             photo: q.hasPhoto ? `/api/mystery/${q.id}/photo` : null,
         }));
@@ -167,6 +168,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                 prepared: !!c.mystery_prepared,
                 mysteryPrepared: !!c.mystery_prepared,
                 huntPrepared: !!c.hunt_prepared,
+                mysteryAnswersRevealed: !!c.mystery_answers_revealed,
             },
             stage: dateStage(c, now()),
             access: taskAccess(),
@@ -177,7 +179,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
             gift: isOpen("hunt") && gift
                 ? { ...gift, photo: gift.hasPhoto ? "/api/gifts/" + gift.id + "/photo" : null }
                 : null,
-            mystery: isOpen("mystery") ? mystery : [],
+            mystery: isOpen("mystery") || c.mystery_answers_revealed ? mystery : [],
         };
     }
     const reply = (res, data, status = 200) => {
@@ -313,7 +315,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         fail(400, "Ажилтан сонгоно уу.");
                     run("UPDATE mystery SET chosen=?,correct=? WHERE id=? AND chosen IS NULL", b.chosen, Number(q.target === b.chosen), q.id);
                     const total = Number(one('SELECT COUNT(*) n FROM mystery WHERE player=? AND active=1', user.id).n);
-                    return reply(res, { correct: q.target === b.chosen, points: q.target === b.chosen && total ? 100 / total : 0 });
+                    return reply(res, { score: score(user.id).mystery });
                 }
                 if (method === "POST" && path === "/api/gifts/spin") {
                     gate("hunt");
@@ -399,7 +401,8 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                     }
                     if (method === "GET" && path === "/api/admin/data") {
                         return reply(res, {
-                            settings: settings(),
+                            settings: { ...settings(), prepared: !!settings().mystery_prepared, mysteryPrepared: !!settings().mystery_prepared, huntPrepared: !!settings().hunt_prepared, mysteryAnswersRevealed: !!settings().mystery_answers_revealed },
+                            mysteryAnswers: settings().mystery_answers_revealed ? all("SELECT p.name AS player,t.name AS target,m.position,m.correct,c.name AS chosen FROM mystery m JOIN users p ON p.id=m.player JOIN users t ON t.id=m.target LEFT JOIN users c ON c.id=m.chosen WHERE m.active=1 ORDER BY p.name,m.position") : [],
                             registrationLocked: !!settings().mystery_prepared || !!settings().hunt_prepared,
                             access: taskAccess(),
                             employees: all("SELECT id,username,name,department,branch,role,active,facts,childhood_photo IS NOT NULL AS hasPhoto FROM users ORDER BY name").map((u) => ({ ...u, facts: JSON.parse(u.facts).slice(0, 2), photo: u.hasPhoto ? `/api/admin/employees/${u.id}/photo` : null })),
@@ -410,6 +413,11 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                             })),
                             quiz: quizState(user),
                         });
+                    }
+                    if (method === 'POST' && path === '/api/admin/mystery/reveal') {
+                        if (!settings().mystery_prepared) fail(409, '“Энэ хэн бэ?” тоглоомыг эхлээд бэлтгэнэ үү.');
+                        run('UPDATE settings SET mystery_answers_revealed=1 WHERE id=1');
+                        return reply(res, { ok: true });
                     }
                     if (method === "POST" && path === "/api/admin/employees") {
                         assertRegistrationOpen(store);
@@ -506,7 +514,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                                 fail(400, "Ажилтан бүрийн хоёр баримтыг бөглөнө үү.");
                             if (people.some(p => !p.hasPhoto)) fail(400, 'Ажилтан бүрийн бага насны зургийг оруулна уу.');
                             people.forEach(player => shuffle(people.filter(target => target.id !== player.id)).forEach((target, position) => run("INSERT INTO mystery(id,player,target,position) VALUES(?,?,?,?)", randomUUID(), player.id, target.id, position)));
-                            run("UPDATE settings SET mystery_prepared=1 WHERE id=1");
+                            run("UPDATE settings SET mystery_prepared=1,mystery_answers_revealed=0 WHERE id=1");
                         });
                         return reply(res, { ok: true });
                     }
@@ -525,7 +533,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                                 if (one('SELECT COUNT(*) n FROM mystery WHERE chosen IS NOT NULL').n) fail(409, 'Хариулт өгсөн тул “Энэ хэн бэ?” тоглоомын бэлтгэлийг цуцлахгүй.');
                                 run('DELETE FROM mystery');
                                 run('DELETE FROM mystery_sessions');
-                                run('UPDATE settings SET mystery_prepared=0 WHERE id=1');
+                                run('UPDATE settings SET mystery_prepared=0,mystery_answers_revealed=0 WHERE id=1');
                             } else {
                                 if (one('SELECT COUNT(*) n FROM gifts WHERE assigned IS NOT NULL').n) fail(409, 'Бэлэг оноогдсон тул “Бэлгийн эрэл” тоглоомын бэлтгэлийг цуцлахгүй.');
                                 run('UPDATE settings SET hunt_prepared=0 WHERE id=1');
