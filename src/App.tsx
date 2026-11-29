@@ -200,7 +200,7 @@ function Home({ state, navigate }: {
         <section className="community-card panel" aria-label="Бэлгийн хамтын явц">
           <div>
             <span className="eyebrow">ХАМТЫН ИД ШИД</span>
-            <h2>{state.giftProgress.total} бэлэг — {state.giftProgress.approved} баяр</h2>
+            <h2>{state.giftProgress.approved ? `${state.giftProgress.approved} баярын гэрэл аслаа` : 'Баярын гэрлээ хамт асаая'}</h2>
             <p>Бэлгээ олсон зургаа илгээж, баталгаажуулах бүрд нэг гэрэл асна.</p>
             <div className="progress-label"><strong>{state.giftProgress.approved} / {state.giftProgress.total} бэлэг баталгаажсан</strong></div>
             <div className="progress"><i style={{ width: `${state.giftProgress.total ? state.giftProgress.approved / state.giftProgress.total * 100 : 0}%` }}/></div>
