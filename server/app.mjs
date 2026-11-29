@@ -105,6 +105,21 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
         }
     }
     const employees = () => all("SELECT id,name,department,branch FROM users WHERE active=1 AND role='employee' ORDER BY name");
+    function completeMysteryAssignments() {
+        if (!settings().mystery_prepared) return;
+        const people = employees();
+        transaction(() => {
+            for (const player of people) {
+                const assigned = new Set(all('SELECT target FROM mystery WHERE player=?', player.id).map(row => row.target));
+                let position = Number(one('SELECT COALESCE(MAX(position),-1)+1 n FROM mystery WHERE player=?', player.id).n);
+                for (const target of shuffle(people.filter(person => person.id !== player.id && !assigned.has(person.id)))) {
+                    run('INSERT INTO mystery(id,player,target,position,active) VALUES(?,?,?,?,1)', randomUUID(), player.id, target.id, position++);
+                }
+            }
+            run('UPDATE mystery SET active=1');
+        });
+    }
+    completeMysteryAssignments();
     function gate(kind) {
         if (!isOpen(kind))
             fail(403, "Энэ таскийг зохион байгуулагч хаасан байна.");
@@ -114,9 +129,9 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
     }
     const quizEngine = createQuiz(store, now, isOpen, gate);
     function score(id) {
+        const mystery = one('SELECT COUNT(*) total,COALESCE(SUM(correct),0) correct FROM mystery WHERE player=? AND active=1', id);
         return {
-            mystery: Number(one("SELECT COALESCE(SUM(correct),0)*20 AS n FROM mystery WHERE player=? AND active=1", id)
-                .n),
+            mystery: mystery.total ? Number(mystery.correct) * 100 / Number(mystery.total) : 0,
             gift: one("SELECT COUNT(*) AS n FROM gifts WHERE assigned=? AND status='approved'", id).n
                 ? 100
                 : 0,
@@ -256,6 +271,14 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                 }
                 if (method === "GET" && path === "/api/state")
                     return reply(res, state(user));
+                if (method === 'GET' && path === '/api/mystery/session') {
+                    gate('mystery');
+                    if (user.role !== 'employee') fail(403, 'Ажилтны эрх шаардлагатай.');
+                    const startedAt = now();
+                    transaction(() => run('INSERT INTO mystery_sessions(user_id,started_at,deadline) VALUES(?,?,?) ON CONFLICT(user_id) DO NOTHING', user.id, startedAt, startedAt + 20 * 60 * 1000));
+                    const session = one('SELECT started_at AS startedAt,deadline FROM mystery_sessions WHERE user_id=?', user.id);
+                    return reply(res, { ...session, serverNow: now() });
+                }
                 if (method === "GET" && path === "/api/leaderboard") {
                     if (!released())
                         fail(403, "Онооны самбарыг зохион байгуулагч нээнэ.");
@@ -280,13 +303,17 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                     const q = one("SELECT * FROM mystery WHERE id=? AND player=? AND active=1", str(b.id), user.id);
                     if (!q)
                         fail(404, "Асуулт олдсонгүй.");
+                    const session = one('SELECT deadline FROM mystery_sessions WHERE user_id=?', user.id);
+                    if (!session) fail(409, 'Даалгаврын 20 минутын хугацааг эхлүүлнэ үү.');
+                    if (now() >= session.deadline) fail(409, '20 минутын хугацаа дууссан. Энэ даалгаврын хариулт хаагдлаа.');
                     if (q.chosen)
                         fail(409, "Энэ асуултад хариулсан байна.");
                     if (b.chosen === user.id ||
                         !one("SELECT id FROM users WHERE id=? AND active=1 AND role='employee'", str(b.chosen)))
                         fail(400, "Ажилтан сонгоно уу.");
                     run("UPDATE mystery SET chosen=?,correct=? WHERE id=? AND chosen IS NULL", b.chosen, Number(q.target === b.chosen), q.id);
-                    return reply(res, { correct: q.target === b.chosen });
+                    const total = Number(one('SELECT COUNT(*) n FROM mystery WHERE player=? AND active=1', user.id).n);
+                    return reply(res, { correct: q.target === b.chosen, points: q.target === b.chosen && total ? 100 / total : 0 });
                 }
                 if (method === "POST" && path === "/api/gifts/spin") {
                     gate("hunt");
@@ -478,7 +505,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                             if (people.some((p) => JSON.parse(p.facts).slice(0, 2).filter(f => typeof f === 'string' && f.trim().length >= 5 && f.trim().length <= 300).length !== 2))
                                 fail(400, "Ажилтан бүрийн хоёр баримтыг бөглөнө үү.");
                             if (people.some(p => !p.hasPhoto)) fail(400, 'Ажилтан бүрийн бага насны зургийг оруулна уу.');
-                            people.forEach((player, i) => shuffle(Array.from({ length: people.length - 1 }, (_, j) => j + 1)).slice(0, 5).forEach((offset, position) => run("INSERT INTO mystery(id,player,target,position) VALUES(?,?,?,?)", randomUUID(), player.id, people[(i + offset) % people.length].id, position)));
+                            people.forEach(player => shuffle(people.filter(target => target.id !== player.id)).forEach((target, position) => run("INSERT INTO mystery(id,player,target,position) VALUES(?,?,?,?)", randomUUID(), player.id, target.id, position)));
                             run("UPDATE settings SET mystery_prepared=1 WHERE id=1");
                         });
                         return reply(res, { ok: true });
@@ -497,6 +524,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                             if (task === 'mystery') {
                                 if (one('SELECT COUNT(*) n FROM mystery WHERE chosen IS NOT NULL').n) fail(409, 'Хариулт өгсөн тул “Энэ хэн бэ?” тоглоомын бэлтгэлийг цуцлахгүй.');
                                 run('DELETE FROM mystery');
+                                run('DELETE FROM mystery_sessions');
                                 run('UPDATE settings SET mystery_prepared=0 WHERE id=1');
                             } else {
                                 if (one('SELECT COUNT(*) n FROM gifts WHERE assigned IS NOT NULL').n) fail(409, 'Бэлэг оноогдсон тул “Бэлгийн эрэл” тоглоомын бэлтгэлийг цуцлахгүй.');
