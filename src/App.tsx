@@ -223,7 +223,7 @@ function Mystery({ state, refresh }: {
     const [session, setSession] = useState<{ deadline: number; offset: number } | null>(null);
     const [sessionError, setSessionError] = useState("");
     const [clock, setClock] = useState(Date.now());
-    const [scoreNow, setScoreNow] = useState(state.scores.mystery);
+    const [finalScoreReady, setFinalScoreReady] = useState(false);
     const { busy, error, run } = useAction();
     const [activeId, setActiveId] = useState(() => state.mystery.find((q) => q.chosen === null)?.id);
     const current = state.mystery.find((q) => q.id === activeId);
@@ -243,23 +243,22 @@ function Mystery({ state, refresh }: {
     const remaining = session ? Math.max(0, session.deadline - (clock + session.offset)) : null;
     const secondsLeft = remaining === null ? null : Math.ceil(remaining / 1000);
     const expired = secondsLeft === 0;
-    useEffect(() => setScoreNow(state.scores.mystery), [state.scores.mystery]);
-    useEffect(() => { if (expired) void refresh(); }, [expired]);
+    useEffect(() => { if (expired) void refresh().then(() => setFinalScoreReady(true)); }, [expired]);
     const answerKey = state.settings.mysteryAnswersRevealed ? <ol className="facts">{state.mystery.map((item, index) => <li key={item.id}><b>{String(index + 1).padStart(2, '0')}</b><span>Зөв хариулт: <strong>{item.targetName}</strong>{item.chosen ? ` · Таны сонголт: ${state.employees.find(person => person.id === item.chosen)?.name ?? '—'}` : ' · Хариулаагүй'}</span></li>)}</ol> : null;
     if (!state.mystery.length)
         return <Empty>Зохион байгуулагч ажилтнуудын баримтыг бэлдэж байна.</Empty>;
     if (state.settings.mysteryAnswersRevealed)
-        return (<main className="page-shell"><Header eyebrow="Зөв хариу нээгдлээ" title="Энэ хэн бэ? · хариу" intro={`Таны дүн: ${scoreText(scoreNow)} / 100 оноо`}/><section className="panel empty-state">{answerKey}</section></main>);
+        return (<main className="page-shell"><Header eyebrow="Зөв хариу нээгдлээ" title="Энэ хэн бэ? · хариу" intro={`Таны дүн: ${scoreText(state.scores.mystery)} / 100 оноо`}/><section className="panel empty-state">{answerKey}</section></main>);
     if (!current)
         return (<Empty>
         <h2>Бүх {state.mystery.length} ажилтныг таалаа!</h2>
-        <p>Таны оноо: {scoreText(scoreNow)} / 100</p>
+        <p>Таны оноо: {scoreText(state.scores.mystery)} / 100</p>
         {answerKey}
       </Empty>);
     if (expired)
         return (<main className="page-shell">
           <Header eyebrow="Даалгавар дууслаа" title="20 минут дууслаа" intro="Хариултыг илгээх хугацаа хаагдсан."/>
-          <section className="panel empty-state"><h2>Таны дүн</h2><p className="score-display">{scoreText(scoreNow)} / 100 оноо</p><p>Аль ажилтан ямар case байсан зөв хариуг зохион байгуулагч нээсний дараа харуулна.</p>{answerKey}</section>
+          <section className="panel empty-state"><h2>Таны дүн</h2>{finalScoreReady ? <p className="score-display">{scoreText(state.scores.mystery)} / 100 оноо</p> : <p>Оноог тооцоолж байна…</p>}<p>Аль ажилтан ямар case байсан зөв хариуг зохион байгуулагч нээсний дараа харуулна.</p>{answerKey}</section>
         </main>);
     return (<main className="page-shell">
       <Header eyebrow="100 хүртэл оноо · 20 минут" title="Энэ хэн бэ?" intro="Бага насны зураг, хоёр баримтаар бусад бүх ажилтныг нэг нэг удаа таагаарай."/>
@@ -286,7 +285,6 @@ function Mystery({ state, refresh }: {
         <section className="answer-panel panel">
           <div className="progress-label">
             <strong>{answered} / {state.mystery.length} хариулсан</strong>
-            <span>{scoreText(scoreNow)} / 100 оноо</span>
           </div>
           <input placeholder="Ажилтан хайх" value={query} onChange={(e) => setQuery(e.target.value)}/>
           <div className="employee-list">
@@ -304,8 +302,7 @@ function Mystery({ state, refresh }: {
           {expired && <p className="feedback error">20 минут дууслаа. Хариулт илгээх хугацаа хаагдсан.</p>}
           {result !== null ? (<>
               <p className="feedback success">Хариулт бүртгэгдлээ.</p>
-              <p>Таны одоогийн дүн: <strong>{scoreText(scoreNow)} / 100 оноо</strong></p>
-              {state.settings.mysteryAnswersRevealed && current.targetName && <p>Зөв хариулт: <strong>{current.targetName}</strong></p>}
+              <p>Нийт оноо даалгавар дууссаны дараа харагдана.</p>
               <button className="primary" onClick={() => void run(async () => {
                 setActiveId(state.mystery.find((q) => q.chosen === null && q.id !== activeId)?.id);
                 await refresh();
@@ -316,14 +313,14 @@ function Mystery({ state, refresh }: {
                 Дараагийн асуулт →
               </button>
             </>) : (<button className="primary wide" disabled={!chosen || busy || !session || !!sessionError || expired || !taskOpen(state, "mystery")} onClick={() => void run(async () => {
-                const r = await api<{
-                    score: number;
-                }>("/mystery/answer", "POST", {
+                const r = await api<{ completed: boolean }>("/mystery/answer", "POST", {
                     id: current.id,
                     chosen,
                 });
-                setResult(true);
-                setScoreNow(r.score);
+                if (r.completed) {
+                    await refresh();
+                    setActiveId(undefined);
+                } else setResult(true);
             })}>
               Хариултаа илгээх
             </button>)}

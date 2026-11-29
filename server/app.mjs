@@ -138,6 +138,12 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
             quiz: quizEngine.eventScore(id),
         };
     }
+    function mysteryScoreVisible(id) {
+        const progress = one('SELECT COUNT(*) total,COALESCE(SUM(chosen IS NOT NULL),0) answered FROM mystery WHERE player=? AND active=1', id);
+        if (!progress.total || progress.answered >= progress.total || settings().mystery_answers_revealed) return true;
+        const session = one('SELECT deadline FROM mystery_sessions WHERE user_id=?', id);
+        return !!session && now() >= session.deadline;
+    }
     const quizState = user => quizEngine.state(user);
     function state(user) {
         const c = settings();
@@ -152,6 +158,8 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
             facts: JSON.parse(q.facts).slice(0, 2),
             photo: q.hasPhoto ? `/api/mystery/${q.id}/photo` : null,
         }));
+        const scores = score(user.id);
+        if (!mysteryScoreVisible(user.id)) scores.mystery = 0;
         return {
             me: {
                 id: user.id,
@@ -173,7 +181,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
             stage: dateStage(c, now()),
             access: taskAccess(),
             released: released(),
-            scores: score(user.id),
+            scores,
             employees: list,
             giftProgress: { approved: Number(one("SELECT COUNT(*) n FROM gifts WHERE status='approved'").n), total: Number(one("SELECT COUNT(*) n FROM gifts").n) },
             gift: isOpen("hunt") && gift
@@ -287,6 +295,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                     const rows = employees()
                         .map((u) => {
                         const s = score(u.id);
+                        if (!mysteryScoreVisible(u.id)) s.mystery = 0;
                         return { ...u, ...s, total: Object.values(s).reduce((a, b) => a + b, 0) };
                     })
                         .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
@@ -314,8 +323,8 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         !one("SELECT id FROM users WHERE id=? AND active=1 AND role='employee'", str(b.chosen)))
                         fail(400, "Ажилтан сонгоно уу.");
                     run("UPDATE mystery SET chosen=?,correct=? WHERE id=? AND chosen IS NULL", b.chosen, Number(q.target === b.chosen), q.id);
-                    const total = Number(one('SELECT COUNT(*) n FROM mystery WHERE player=? AND active=1', user.id).n);
-                    return reply(res, { score: score(user.id).mystery });
+                    const progress = one('SELECT COUNT(*) total,COALESCE(SUM(chosen IS NOT NULL),0) answered FROM mystery WHERE player=? AND active=1', user.id);
+                    return reply(res, { completed: progress.answered >= progress.total });
                 }
                 if (method === "POST" && path === "/api/gifts/spin") {
                     gate("hunt");
