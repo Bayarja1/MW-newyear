@@ -164,7 +164,7 @@ function Home({ state, navigate }: {
           <div className="hero-stats">
             <div className="stat">
               <small>Миний оноо</small>
-              <strong>{total(state.scores)} / 300</strong>
+              <strong>{scoreText(total(state.scores))} / 300</strong>
             </div>
             <div className="stat">
               <small>Оролцогчид</small>
@@ -436,7 +436,7 @@ function Leaderboard({ state }: {
     if (!state.released)
         return (<Empty>
         <h2>Онооны самбарыг зохион байгуулагч нээнэ.</h2>
-        <p>Таны одоогийн оноо: {total(state.scores)} / 300</p>
+        <p>Таны одоогийн оноо: {scoreText(total(state.scores))} / 300</p>
       </Empty>);
     return (<main className="page-shell">
       <Header eyebrow="Нууц тайлагдлаа" title="Хамтдаа бүтээсэн догдлол" intro="Нийт 300 онооноос · Ижил оноотой ажилтнууд ижил байр эзэлнэ."/>
@@ -452,11 +452,11 @@ function Leaderboard({ state }: {
             {rows.map((r, i) => (<tr key={r.id} className={r.id === state.me.id ? "mine" : ""}>
                 <td>{rows.findIndex((x) => x.total === r.total) + 1}</td>
                 <td>{r.name}</td>
-                <td>{r.mystery}</td>
+                <td>{scoreText(r.mystery)}</td>
                 <td>{r.gift}</td>
                 <td>{r.quiz}</td>
                 <td>
-                  <b>{r.total} / 300</b>
+                  <b>{scoreText(r.total)} / 300</b>
                 </td>
               </tr>))}
           </tbody>
