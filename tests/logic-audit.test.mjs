@@ -13,7 +13,7 @@ import { createApp, hashPassword } from '../server/app.mjs';
 const password = 'audit-password-2026';
 const hash = await hashPassword(password);
 const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).png().toBuffer();
-const facts = JSON.stringify(['First valid fact', 'Second valid fact', 'Third valid fact']);
+const facts = JSON.stringify(['First valid fact', 'Second valid fact']);
 
 async function fixture(t, count = 8, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'dogdlol-audit-'));
@@ -25,6 +25,9 @@ async function fixture(t, count = 8, options = {}) {
     run("INSERT INTO users(id,username,name,role,password,facts) VALUES(?,?,?,'employee',?,?)", 'u' + i, 'person' + i, 'Person ' + i, hash, facts);
     run('INSERT INTO gifts(id,label,clue,second_clue) VALUES(?,?,?,?)', 'g' + i, 'Gift ' + i, 'First clue', 'Second clue');
   }
+  run("UPDATE users SET childhood_photo=? WHERE role='employee'", png);
+  run("UPDATE users SET branch='ub' WHERE role='employee'");
+  run("UPDATE gifts SET branch='ub'");
   const cookies = new Map();
   for (const id of ['admin', ...Array.from({ length: count }, (_, i) => 'u' + i)]) {
     const token = randomBytes(32).toString('hex');
@@ -38,6 +41,7 @@ async function fixture(t, count = 8, options = {}) {
       const q = one('SELECT round_id,version FROM quiz WHERE id=1');
       data = { roundId: q.round_id, version: q.version, ...data, ...(data.choice !== undefined ? { choices: [data.choice] } : {}) };
     }
+    if (method === 'POST' && ['/api/admin/gifts','/api/admin/employees'].includes(path) && data) data = { branch: 'ub', ...data };
     const response = await fetch(base + path, {
       method,
       headers: { cookie: cookies.get(who) || '', 'X-Requested-With': 'Dogdlol', 'Content-Type': Buffer.isBuffer(data) ? 'image/png' : 'application/json', ...extra },
@@ -104,7 +108,7 @@ test('audit: anonymous users cannot read state, leaderboard, photos or admin dat
 test('audit: employee cannot invoke any admin mutation or participate as admin', async t => {
   const f = await fixture(t);
   for (const [path, method] of [['employees','POST'], ['prepare','POST'], ['tasks','PUT'], ['gifts','POST'], ['questions','POST'], ['quiz/control','POST']]) assert.equal((await f.request('/api/admin/' + path, method, {}, 'u0')).status, 403);
-  for (const path of ['/letters', '/letters/draft', '/gifts/spin', '/mystery/answer', '/quiz/answer']) assert.equal((await f.request('/api' + path, path.endsWith('draft') ? 'PUT' : 'POST', {})).status, 403);
+  for (const path of ['/letters', '/letters/draft']) assert.equal((await f.request('/api' + path, path.endsWith('draft') ? 'PUT' : 'POST', {})).status, 410);
 });
 test('audit: origin and custom-header protection rejects cross-site mutations', async t => {
   const f = await fixture(t, 8, { origin: 'https://party.example' });
@@ -171,13 +175,11 @@ test('audit: missing facts and missing gifts block preparation', async t => {
   assert.equal((await f.request('/api/admin/prepare', 'POST', {})).status, 400);
   assert.equal(f.one('SELECT COUNT(*) n FROM mystery').n, 0);
 });
-test('audit: minimum seven players receive five unique targets and one cyclic letter partner', async t => {
+test('audit: minimum seven players receive five unique targets without self targets', async t => {
   const f = await fixture(t, 7); await f.prepare();
   assert.equal(f.all('SELECT * FROM mystery').length, 35);
   assert.equal(f.one('SELECT COUNT(*) n FROM mystery WHERE player=target').n, 0);
-  assert.equal(f.one('SELECT COUNT(*) n FROM mystery m JOIN partners p ON p.sender=m.player AND p.recipient=m.target').n, 0);
   for (const row of f.all('SELECT player,COUNT(DISTINCT target) n FROM mystery GROUP BY player')) assert.equal(row.n, 5);
-  assert.equal(f.one('SELECT COUNT(DISTINCT recipient) n FROM partners').n, 7);
   assert.equal((await f.request('/api/admin/prepare', 'POST', {})).status, 409);
 });
 test('audit: prepared games reject employee additions and fact edits', async t => {
@@ -256,32 +258,6 @@ test('audit: closing hunt rejects an already streaming upload', async t => {
   await f.ok('/admin/tasks', 'PUT', { task: 'hunt', open: false });
   assert.equal((await pending.finish()).status, 403);
 });
-test('audit: letter first recipient, unique recipients and score cap are enforced', async t => {
-  const f = await fixture(t); await f.open('letters');
-  const partner = f.one("SELECT recipient FROM partners WHERE sender='u0'").recipient;
-  const other = f.all("SELECT id FROM users WHERE role='employee' AND id<>'u0' AND id<>?", partner);
-  assert.equal((await f.request('/api/letters', 'POST', { recipient: 'u0', message: 'A valid private letter' }, 'u0')).status, 400);
-  assert.equal((await f.request('/api/letters', 'POST', { recipient: other[0].id, message: 'A valid private letter' }, 'u0')).status, 400);
-  await f.ok('/letters', 'POST', { recipient: partner, message: 'A valid private letter' }, 'u0');
-  assert.equal(f.app.score('u0').letters, 50);
-  assert.equal((await f.request('/api/letters', 'POST', { recipient: partner, message: 'A duplicate private letter' }, 'u0')).status, 409);
-  for (const p of other) await f.ok('/letters', 'POST', { recipient: p.id, message: 'An additional private letter' }, 'u0');
-  assert.equal(f.app.score('u0').letters, 100);
-  assert.equal(f.one("SELECT COUNT(*) n FROM letters WHERE sender='u0'").n, 7);
-});
-test('audit: letter content remains encrypted and only recipient reads after release', async t => {
-  const f = await fixture(t); await f.open('letters');
-  const partner = f.one("SELECT recipient FROM partners WHERE sender='u0'").recipient;
-  await f.ok('/letters/draft', 'PUT', { recipient: partner, message: 'An encrypted private draft' }, 'u0');
-  assert.ok(!f.one("SELECT body FROM drafts WHERE sender='u0'").body.includes('private'));
-  await f.ok('/letters', 'POST', { recipient: partner, message: 'An encrypted private letter' }, 'u0');
-  const letter = f.one("SELECT * FROM letters WHERE sender='u0'");
-  assert.ok(!letter.body.includes('private')); assert.equal(f.one("SELECT * FROM drafts WHERE sender='u0'"), undefined);
-  assert.equal((await f.request('/api/letters/' + letter.id, 'GET', undefined, partner)).status, 403);
-  await f.open('leaderboard');
-  assert.equal((await f.ok('/letters/' + letter.id, 'GET', undefined, partner)).message, 'An encrypted private letter');
-  for (const who of ['admin', 'u0']) assert.equal((await f.request('/api/letters/' + letter.id, 'GET', undefined, who)).status, 404);
-});
 test('audit: quiz validates question categories, duplicate answers and reorder permutations', async t => {
   const f = await fixture(t); await f.prepare(); await f.open('quiz');
   assert.equal((await f.request('/api/admin/quiz/control', 'POST', { action: 'start' })).status, 400);
@@ -309,27 +285,23 @@ test('audit: quiz locks editing and rejects invalid transitions and restarting f
 });
 test('audit: all task closures prevent further writes and keep scores', async t => {
   const f = await fixture(t); await f.prepare();
-  for (const [path, method, data] of [['/mystery/answer','POST',{}], ['/gifts/spin','POST',{}], ['/letters','POST',{}], ['/letters/draft','PUT',{}], ['/quiz/join','POST',{}], ['/quiz/answer','POST',{}]]) assert.equal((await f.request('/api' + path, method, data, 'u0')).status, 403);
+  for (const [path, method, data] of [['/mystery/answer','POST',{}], ['/gifts/spin','POST',{}], ['/quiz/join','POST',{}], ['/quiz/answer','POST',{}]]) assert.equal((await f.request('/api' + path, method, data, 'u0')).status, 403);
   assert.equal((await f.request('/api/leaderboard', 'GET', undefined, 'u0')).status, 403);
 });
-test('audit: leaderboard sorts total scores and excludes organizer', async t => {
-  const f = await fixture(t); await f.open('letters');
-  const partner = f.one("SELECT recipient FROM partners WHERE sender='u0'").recipient;
-  await f.ok('/letters', 'POST', { recipient: partner, message: 'A valid private letter' }, 'u0');
+test('audit: leaderboard sorts three-task totals and excludes organizer', async t => {
+  const f = await fixture(t); await f.prepare();
+  f.run("UPDATE mystery SET correct=1,chosen=target WHERE player='u0'");
   await f.open('leaderboard'); const { rows } = await f.ok('/leaderboard', 'GET', undefined, 'u0');
-  assert.equal(rows.length, 8); assert.equal(rows[0].id, 'u0'); assert.equal(rows[0].total, 50);
-  assert.ok(rows.every(r => r.total === r.mystery + r.gift + r.letters + r.quiz && r.total <= 400));
+  assert.equal(rows.length, 8); assert.equal(rows[0].id, 'u0'); assert.equal(rows[0].total, 100);
+  assert.ok(rows.every(r => r.total === r.mystery + r.gift + r.quiz && r.total <= 300 && !('letters' in r)));
 });
-test('audit: assignments, encrypted letters, draft and quiz deadline survive restart', async t => {
-  const f = await fixture(t); await f.quiz(); await f.open('letters');
-  const partner = f.one("SELECT recipient FROM partners WHERE sender='u0'").recipient;
-  await f.ok('/letters', 'POST', { recipient: partner, message: 'A persistent private letter' }, 'u0');
-  await f.ok('/letters/draft', 'PUT', { recipient: 'u2', message: 'A persistent private draft' }, 'u0');
+test('audit: quiz deadline and assignments survive restart', async t => {
+  const f = await fixture(t); await f.quiz();
+  f.run('INSERT INTO letters VALUES(?,?,?,?,?)', 'archived-letter', 'u0', 'u1', f.app.store.encrypt('A persistent private letter'), 1);
+  f.run('INSERT INTO drafts VALUES(?,?,?)', 'u0', 'u2', f.app.store.encrypt('A persistent private draft'));
   const before = f.one('SELECT * FROM quiz');
   const next = await f.restart();
   assert.equal(next.store.one('SELECT deadline FROM quiz').deadline, before.deadline);
-  assert.equal(next.store.decrypt(next.store.one('SELECT body FROM letters').body), 'A persistent private letter');
-  assert.equal(next.store.decrypt(next.store.one('SELECT body FROM drafts').body), 'A persistent private draft');
   assert.equal(next.store.one('SELECT COUNT(*) n FROM mystery').n, 40);
   assert.equal(next.store.one('PRAGMA integrity_check').integrity_check, 'ok');
 });
@@ -409,8 +381,8 @@ test('audit: malformed JSON, wrong content type and oversized JSON are rejected'
 test('audit: every player receives balanced mystery targets in a hundred-player game', async t => {
   const f = await fixture(t, 100); await f.prepare();
   assert.equal(f.one('SELECT COUNT(*) n FROM mystery').n, 500);
+  assert.equal(f.one('SELECT COUNT(DISTINCT target) n FROM mystery').n, 100);
   assert.ok(f.all('SELECT target,COUNT(*) n FROM mystery GROUP BY target').every(r => r.n === 5));
-  assert.equal(f.one('SELECT COUNT(DISTINCT recipient) n FROM partners').n, 100);
 });
 test('audit: malformed HTTP request target cannot crash the server process', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'dogdlol-url-audit-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -430,12 +402,12 @@ test('audit: malformed HTTP request target cannot crash the server process', asy
 });
 test('admin: web CSV import creates usable accounts with facts and only returns new credentials', async t => {
   const f = await fixture(t);
-  const csv = 'name,email,department,fact1,fact2,fact3\nNew Person,new+test@example.com,Team A,First valid fact,Second valid fact,Third valid fact\n';
+  const csv = 'name,email,department,branch,fact1,fact2\nNew Person,new+test@example.com,Team A,ub,First valid fact,Second valid fact\n';
   assert.equal((await f.request('/api/admin/employees/import', 'POST', { csv }, 'u0')).status, 403);
   const result = await f.ok('/admin/employees/import', 'POST', { csv });
   assert.equal(result.count, 1);
   const row = f.one('SELECT * FROM users WHERE username=?', 'new+test@example.com');
-  assert.equal(JSON.parse(row.facts).length, 3);
+  assert.equal(JSON.parse(row.facts).length, 2);
   const { parseCsv } = await import('../server/people.mjs');
   const [, [name, username, department, generatedPassword]] = parseCsv(result.credentials);
   assert.equal(name, 'New Person'); assert.equal(department, 'Team A');
@@ -443,6 +415,7 @@ test('admin: web CSV import creates usable accounts with facts and only returns 
   assert.ok(!JSON.stringify(await f.ok('/admin/data')).includes(generatedPassword));
   assert.equal((await f.ok('/admin/employees/import', 'POST', { csv })).count, 0);
   await f.ok('/admin/gifts', 'POST', { label: 'Extra gift', clue: 'First extra clue', second_clue: 'Second extra clue' });
+  await f.ok('/admin/employees/' + row.id, 'PUT', { name: row.name, facts: JSON.parse(row.facts), imageData: 'data:image/png;base64,' + png.toString('base64') });
   await f.prepare(); assert.equal((await f.request('/api/admin/employees/import', 'POST', { csv })).status, 409);
 });
 test('admin: invalid CSV is atomic and CLI supports more than thirty employees', async t => {
@@ -484,7 +457,7 @@ test('admin: typo participant and spare gift can be deleted before assignments',
   await f.ok('/admin/employees/u0', 'DELETE'); assert.equal((await f.request('/api/state', 'GET', undefined, 'u0')).status, 401);
   await f.ok('/admin/gifts/g0', 'DELETE'); assert.equal(f.one('SELECT COUNT(*) n FROM gifts').n, 7);
 });
-for (const task of ['mystery', 'letters', 'draft', 'quiz', 'quiz-control']) {
+for (const task of ['mystery', 'quiz', 'quiz-control']) {
   test('regression: closing task rejects slow pending ' + task + ' writes', async t => {
     const f = await fixture(t);
     let path, data, who = 'u0', method = 'POST';
@@ -496,13 +469,9 @@ for (const task of ['mystery', 'letters', 'draft', 'quiz', 'quiz-control']) {
     } else if (task === 'mystery') {
       await f.prepare(); await f.open(task); const q = f.one("SELECT * FROM mystery WHERE player='u0'");
       path = '/mystery/answer'; data = { id: q.id, chosen: q.target };
-    } else {
-      await f.open('letters'); path = task === 'draft' ? '/letters/draft' : '/letters';
-      data = { recipient: f.one("SELECT recipient FROM partners WHERE sender='u0'").recipient, message: 'A slow private message' };
-      if (task === 'draft') method = 'PUT';
     }
     const pending = await f.slow(path, data, who, method);
-    await f.ok('/admin/tasks', 'PUT', { task: task.startsWith('quiz') ? 'quiz' : task === 'draft' ? 'letters' : task, open: false });
+    await f.ok('/admin/tasks', 'PUT', { task: task.startsWith('quiz') ? 'quiz' : task, open: false });
     assert.equal((await pending.finish()).status, 403);
   });
 }
@@ -642,4 +611,91 @@ test('kahoot: half-point rounding matches the reference Python calculation', asy
   assert.equal(speedPoints(30, 29000, 'standard', true), 983);
   assert.equal(speedPoints(30, 1000, 'double', true), 1033);
   assert.equal(speedPoints(20, 20000, 'double', false), 0);
+});
+
+test('childhood photos: admin upload is atomic, required for preparation and private to assigned questions', async t => {
+  const f = await fixture(t);
+  const values = { name: 'Edited Person', facts: JSON.parse(facts) };
+  await f.ok('/admin/employees/u0', 'PUT', { ...values, imageData: 'data:image/png;base64,' + png.toString('base64') });
+  const stored = f.one('SELECT childhood_photo FROM users WHERE id=?', 'u0').childhood_photo;
+  assert.equal((await sharp(stored).metadata()).format, 'webp');
+  assert.equal((await f.request('/api/admin/employees/u0/photo', 'GET', undefined, 'u1')).status, 403);
+  assert.equal((await f.request('/api/admin/employees/u0/photo', 'GET', undefined, 'anonymous')).status, 401);
+  assert.equal((await f.request('/api/admin/employees/u0', 'PUT', { ...values, name: 'Invalid Update', imageData: 'data:image/png;base64,aGVsbG8=' })).status, 415);
+  assert.equal(f.one('SELECT name FROM users WHERE id=?', 'u0').name, values.name);
+  assert.deepEqual(f.one('SELECT childhood_photo FROM users WHERE id=?', 'u0').childhood_photo, stored);
+  await f.ok('/admin/employees/u0', 'PUT', values);
+  assert.deepEqual(f.one('SELECT childhood_photo FROM users WHERE id=?', 'u0').childhood_photo, stored);
+  await f.ok('/admin/employees/u0', 'PUT', { ...values, removeImage: true });
+  assert.equal((await f.request('/api/admin/prepare', 'POST', {})).status, 400);
+  await f.ok('/admin/employees/u0', 'PUT', { ...values, imageData: 'data:image/png;base64,' + png.toString('base64') });
+  await f.prepare(); await f.open('mystery');
+  const state = await f.ok('/state', 'GET', undefined, 'u0');
+  const question = state.mystery[0];
+  assert.equal(question.photo, '/api/mystery/' + question.id + '/photo');
+  assert.equal(question.target, undefined);
+  assert.ok(state.employees.every(p => p.photo === undefined));
+  const response = await f.request(question.photo, 'GET', undefined, 'u0');
+  assert.equal(response.status, 200); assert.equal(response.headers.get('content-type'), 'image/webp');
+  assert.equal((await f.request(question.photo, 'GET', undefined, 'u1')).status, 404);
+  assert.equal((await f.request('/api/admin/employees/u0', 'PUT', values)).status, 409);
+  await f.ok('/admin/tasks', 'PUT', { task: 'mystery', open: false });
+  assert.equal((await f.request(question.photo, 'GET', undefined, 'u0')).status, 403);
+});
+
+test('mystery: two facts are required and legacy third facts are excluded from both screens', async t => {
+  const f = await fixture(t);
+  const legacy = ['First legacy fact', 'Second legacy fact', 'Third legacy fact'];
+  f.run("UPDATE users SET facts=? WHERE role='employee'", JSON.stringify(legacy));
+  const admin = await f.ok('/admin/data');
+  assert.ok(admin.employees.filter(p => p.role === 'employee').every(p => p.facts.length === 2 && !p.facts.includes(legacy[2])));
+  assert.equal((await f.request('/api/admin/employees/u0', 'PUT', { name: 'Person Zero', facts: legacy })).status, 400);
+  assert.equal((await f.request('/api/admin/employees/u0', 'PUT', { name: 'Person Zero', facts: [legacy[0]] })).status, 400);
+  await f.ok('/admin/employees/u0', 'PUT', { name: 'Person Zero', facts: legacy.slice(0, 2) });
+  await f.prepare(); await f.open('mystery');
+  const state = await f.ok('/state', 'GET', undefined, 'u0');
+  assert.ok(state.mystery.every(q => q.facts.length === 2 && q.photo && !q.facts.includes(legacy[2])));
+});
+
+test('branches: concurrent spins stay in their branch and allocate each gift once', async t => {
+  const f = await fixture(t);
+  for (let i = 4; i < 8; i++) {
+    await f.ok('/admin/employees/u' + i + '/branch', 'PATCH', { branch: 'uvurkhangai' });
+    await f.ok('/admin/gifts/g' + i, 'PUT', { label: 'Gift ' + i, clue: 'First clue', second_clue: 'Second clue', branch: 'uvurkhangai' });
+  }
+  await f.prepare(); await f.open('hunt');
+  const results = await Promise.all(Array.from({ length: 8 }, (_, i) => f.ok('/gifts/spin', 'POST', {}, 'u' + i)));
+  assert.equal(new Set(results.map(r => r.id)).size, 8);
+  assert.equal(f.one('SELECT COUNT(*) n FROM gifts g JOIN users u ON u.id=g.assigned WHERE g.branch<>u.branch').n, 0);
+  for (let i = 0; i < 8; i++) assert.equal((await f.ok('/gifts/spin', 'POST', {}, 'u' + i)).id, results[i].id);
+  await f.ok('/admin/tasks', 'PUT', { task: 'hunt', open: false });
+  assert.equal((await f.request('/api/admin/employees/u0/branch', 'PATCH', { branch: 'uvurkhangai' })).status, 409);
+});
+
+test('branches: unclassified records and a shortage in one branch block readiness despite enough total gifts', async t => {
+  const f = await fixture(t);
+  f.run("UPDATE users SET branch='' WHERE id='u0'");
+  assert.equal((await f.request('/api/admin/prepare', 'POST', {})).status, 409);
+  await f.ok('/admin/employees/u0/branch', 'PATCH', { branch: 'uvurkhangai' });
+  assert.equal((await f.request('/api/admin/prepare', 'POST', {})).status, 409);
+  assert.equal(f.one('SELECT COUNT(*) n FROM mystery').n, 0);
+  await f.ok('/admin/gifts/g0', 'PUT', { label: 'Gift Zero', clue: 'First clue', second_clue: 'Second clue', branch: 'uvurkhangai' });
+  await f.prepare();
+  f.run("UPDATE gifts SET branch='' WHERE id='g1'");
+  assert.equal((await f.request('/api/admin/tasks', 'PUT', { task: 'hunt', open: true })).status, 409);
+});
+
+test('branches: role checks, invalid values, active hunt locks and per-branch gift deletion rollback', async t => {
+  const f = await fixture(t);
+  assert.equal((await f.request('/api/admin/employees/u0/branch', 'PATCH', { branch: 'uvurkhangai' }, 'u0')).status, 403);
+  assert.equal((await f.request('/api/admin/employees/u0/branch', 'PATCH', { branch: 'other' })).status, 400);
+  await f.ok('/admin/employees/u0/branch', 'PATCH', { branch: 'uvurkhangai' });
+  await f.ok('/admin/gifts/g0', 'PUT', { label: 'Gift Zero', clue: 'First clue', second_clue: 'Second clue', branch: 'uvurkhangai' });
+  await f.ok('/admin/gifts', 'POST', { label: 'Extra UB gift', clue: 'First clue', second_clue: 'Second clue', branch: 'ub' });
+  await f.prepare();
+  assert.equal((await f.request('/api/admin/gifts/g0', 'DELETE')).status, 409);
+  assert.ok(f.one("SELECT id FROM gifts WHERE id='g0'"));
+  await f.open('hunt');
+  assert.equal((await f.request('/api/admin/employees/u1/branch', 'PATCH', { branch: 'uvurkhangai' })).status, 409);
+  assert.equal((await f.request('/api/admin/gifts/g1', 'PUT', { label: 'Gift One', clue: 'First clue', second_clue: 'Second clue', branch: 'uvurkhangai' })).status, 409);
 });

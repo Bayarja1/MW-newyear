@@ -1,4 +1,4 @@
-export type TaskKey = "mystery" | "hunt" | "letters" | "quiz" | "leaderboard";
+export type TaskKey = "mystery" | "hunt" | "quiz" | "leaderboard";
 export type TaskAccess = {
     task: TaskKey;
     open: boolean;
@@ -30,6 +30,7 @@ export type Person = {
     id: string;
     name: string;
     department: string;
+    branch: string;
 };
 export type Question = {
     id: string;
@@ -48,10 +49,10 @@ export type Question = {
 export type Scores = {
     mystery: number;
     gift: number;
-    letters: number;
     quiz: number;
 };
 export type Gift = {
+    branch: string;
     id: string;
     label: string;
     clue: string;
@@ -80,18 +81,7 @@ export type AppState = {
     released: boolean;
     scores: Scores;
     employees: Person[];
-    community: number;
-    partner: string | null;
-    sent: {
-        id: string;
-        recipient: string;
-        name: string;
-        created: number;
-    }[];
-    inbox: {
-        id: string;
-        created: number;
-    }[];
+    giftProgress: { approved: number; total: number };
     gift: Gift | null;
     mystery: {
         id: string;
@@ -99,11 +89,9 @@ export type AppState = {
         chosen: string | null;
         correct: number | null;
         facts: string[];
+        photo: string | null;
     }[];
-    draft: {
-        message: string;
-        recipient: string;
-    } | null;
+
 };
 export type LiveQuiz = {
     open: boolean;
@@ -141,6 +129,7 @@ export type AdminData = {
         role: string;
         active: number;
         facts: string[];
+        photo: string | null;
     })[];
     gifts: Gift[];
     questions: Question[];

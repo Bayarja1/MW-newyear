@@ -83,31 +83,33 @@ function dateStage(config, now) {
 }
 export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = () => Date.now(), origin = process.env.APP_ORIGIN, secure = process.env.NODE_ENV === "production", dist = resolve("dist"), } = {}) {
     const store = openDatabase(dataDir);
-    const { one, all, run, transaction, encrypt, decrypt } = store;
+    const { one, all, run, transaction } = store;
     const attempts = new Map();
     const settings = () => one("SELECT * FROM settings WHERE id=1");
-    const taskAccess = () => all("SELECT task,opened FROM task_controls").map((r) => ({ task: r.task, open: !!r.opened }));
+    const taskAccess = () => all("SELECT task,opened FROM task_controls WHERE task<>'letters'").map((r) => ({ task: r.task, open: !!r.opened }));
     const isOpen = (task) => !!one("SELECT opened FROM task_controls WHERE task=?", task)?.opened;
     const released = () => isOpen("leaderboard");
-    const employees = () => all("SELECT id,name,department FROM users WHERE active=1 AND role='employee' ORDER BY name");
+    const branchNames = { ub: 'УБ', uvurkhangai: 'Өвөрхангай' };
+    function branch(value) {
+        if (!Object.hasOwn(branchNames, value ?? '')) fail(400, 'Салбарыг УБ эсвэл Өвөрхангай гэж сонгоно уу.');
+        return value;
+    }
+    function giftReadiness() {
+        if (one("SELECT COUNT(*) n FROM users WHERE active=1 AND role='employee' AND branch='' ").n) fail(409, 'Ажилтан бүрийн салбарыг сонгоно уу.');
+        if (one("SELECT COUNT(*) n FROM gifts WHERE branch='' ").n) fail(409, 'Бэлэг бүрийн салбарыг сонгоно уу.');
+        if (one('SELECT COUNT(*) n FROM gifts g JOIN users u ON u.id=g.assigned WHERE g.branch<>u.branch').n) fail(409, 'Оноогдсон бэлэг болон ажилтны салбар зөрүүтэй байна.');
+        for (const [key, label] of Object.entries(branchNames)) {
+            const needed = one("SELECT COUNT(*) n FROM users u WHERE active=1 AND role='employee' AND branch=? AND NOT EXISTS(SELECT 1 FROM gifts WHERE assigned=u.id)", key).n;
+            const available = one('SELECT COUNT(*) n FROM gifts WHERE assigned IS NULL AND branch=?', key).n;
+            if (available < needed) fail(409, `${label} салбарт ${needed} ажилтанд ${available} бэлэг байна. ${needed - available} бэлэг нэмж оруулна уу.`);
+        }
+    }
+    const employees = () => all("SELECT id,name,department,branch FROM users WHERE active=1 AND role='employee' ORDER BY name");
     function gate(kind) {
         if (!isOpen(kind))
             fail(403, "Энэ таскийг зохион байгуулагч хаасан байна.");
         if (!settings().prepared)
             fail(409, "Зохион байгуулагч тоглоомыг бэлдээгүй байна.");
-    }
-    function ensurePartners() {
-        if (one("SELECT COUNT(*) AS n FROM partners").n)
-            return;
-        const people = shuffle(employees());
-        if (people.length < 2)
-            return;
-        people.forEach((p, i) => run("INSERT INTO partners VALUES(?,?)", p.id, people[(i + 1) % people.length].id));
-    }
-    function lettersGate() {
-        if (!isOpen("letters"))
-            fail(403, "Энэ таскийг зохион байгуулагч хаасан байна.");
-        transaction(ensurePartners);
     }
     const quizEngine = createQuiz(store, now, isOpen, gate);
     function score(id) {
@@ -117,26 +119,21 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
             gift: one("SELECT COUNT(*) AS n FROM gifts WHERE assigned=? AND status='approved'", id).n
                 ? 100
                 : 0,
-            letters: Math.min(100, Number(one("SELECT COUNT(*) AS n FROM letters WHERE sender=?", id).n) * 50),
             quiz: quizEngine.eventScore(id),
         };
     }
     const quizState = user => quizEngine.state(user);
     function state(user) {
-        if (isOpen("letters") && !one("SELECT COUNT(*) AS n FROM partners").n)
-            transaction(ensurePartners);
         const c = settings();
         const list = employees();
-        const partner = one("SELECT recipient FROM partners WHERE sender=?", user.id);
-        const sent = all("SELECT l.id,l.recipient,u.name,l.created FROM letters l JOIN users u ON u.id=l.recipient WHERE l.sender=? ORDER BY l.created,l.rowid", user.id);
-        const inbox = all("SELECT id,created FROM letters WHERE recipient=? ORDER BY created", user.id);
-        const gift = one("SELECT id,label,clue,second_clue,status,note,photo IS NOT NULL AS hasPhoto FROM gifts WHERE assigned=?", user.id);
-        const mystery = all("SELECT m.id,m.position,m.chosen,m.correct,u.facts FROM mystery m JOIN users u ON u.id=m.target WHERE m.player=? AND m.active=1 ORDER BY m.position", user.id).map((q) => ({
+        const gift = one("SELECT id,label,clue,second_clue,branch,status,note,photo IS NOT NULL AS hasPhoto FROM gifts WHERE assigned=?", user.id);
+        const mystery = all("SELECT m.id,m.position,m.chosen,m.correct,u.facts,u.childhood_photo IS NOT NULL AS hasPhoto FROM mystery m JOIN users u ON u.id=m.target WHERE m.player=? AND m.active=1 ORDER BY m.position", user.id).map((q) => ({
             id: q.id,
             position: q.position,
             chosen: q.chosen,
             correct: q.correct,
-            facts: JSON.parse(q.facts),
+            facts: JSON.parse(q.facts).slice(0, 2),
+            photo: q.hasPhoto ? `/api/mystery/${q.id}/photo` : null,
         }));
         return {
             me: {
@@ -144,6 +141,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                 name: user.name,
                 username: user.username,
                 department: user.department,
+                branch: user.branch,
                 role: user.role,
             },
             settings: {
@@ -157,18 +155,11 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
             released: released(),
             scores: score(user.id),
             employees: list,
-            community: Number(one("SELECT COUNT(DISTINCT sender) AS n FROM letters").n),
-            partner: partner?.recipient || null,
-            sent,
-            inbox,
+            giftProgress: { approved: Number(one("SELECT COUNT(*) n FROM gifts WHERE status='approved'").n), total: Number(one("SELECT COUNT(*) n FROM gifts").n) },
             gift: isOpen("hunt") && gift
                 ? { ...gift, photo: gift.hasPhoto ? "/api/gifts/" + gift.id + "/photo" : null }
                 : null,
             mystery: isOpen("mystery") ? mystery : [],
-            draft: (() => {
-                const d = one("SELECT body,recipient FROM drafts WHERE sender=?", user.id);
-                return d ? { message: decrypt(d.body), recipient: d.recipient } : null;
-            })(),
         };
     }
     const reply = (res, data, status = 200) => {
@@ -253,6 +244,13 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                     run("DELETE FROM sessions WHERE user_id=? AND token<>?", user.id, sha(token));
                     return reply(res, { ok: true });
                 }
+                const mysteryPhoto = path.match(/^\/api\/mystery\/([^/]+)\/photo$/);
+                if (mysteryPhoto && method === 'GET') {
+                    gate('mystery');
+                    const row = one('SELECT u.childhood_photo AS photo FROM mystery m JOIN users u ON u.id=m.target WHERE m.id=? AND m.player=? AND m.active=1', mysteryPhoto[1], user.id);
+                    if (!row?.photo) fail(404, 'Зураг олдсонгүй.');
+                    res.writeHead(200, { 'Content-Type': 'image/webp' }); return res.end(row.photo);
+                }
                 if (method === "GET" && path === "/api/state")
                     return reply(res, state(user));
                 if (method === "GET" && path === "/api/leaderboard") {
@@ -268,8 +266,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                 }
                 if (user.role !== "employee" &&
                     ((method !== "GET" &&
-                        (path.startsWith("/api/letters") ||
-                            path.startsWith("/api/gifts") ||
+                        (path.startsWith("/api/gifts") ||
                             path.startsWith("/api/mystery"))) ||
                         path === "/api/quiz/answer"))
                     fail(403, "Ажилтны эрх шаардлагатай.");
@@ -294,7 +291,10 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         let g = one("SELECT id FROM gifts WHERE assigned=?", user.id);
                         if (g)
                             return g;
-                        g = one("SELECT id FROM gifts WHERE assigned IS NULL ORDER BY RANDOM() LIMIT 1");
+                        const person = one('SELECT branch FROM users WHERE id=?', user.id);
+                        branch(person.branch);
+                        giftReadiness();
+                        g = one("SELECT id FROM gifts WHERE assigned IS NULL AND branch=? ORDER BY RANDOM() LIMIT 1", person.branch);
                         if (!g)
                             fail(409, "Сул бэлэг үлдээгүй байна.");
                         run("UPDATE gifts SET assigned=?,status='clue' WHERE id=? AND assigned IS NULL", user.id, g.id);
@@ -333,48 +333,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         return reply(res, { ok: true });
                     }
                 }
-                if (path === "/api/letters/draft" && method === "PUT") {
-                    lettersGate();
-                    const b = await jsonBody(req);
-                    lettersGate();
-                    const message = typeof b.message === "string" ? b.message : "";
-                    if (message.length > 2000)
-                        fail(400, "2000 хүртэл тэмдэгт бичнэ үү.");
-                    run("INSERT INTO drafts(sender,body,recipient) VALUES(?,?,?) ON CONFLICT(sender) DO UPDATE SET body=excluded.body,recipient=excluded.recipient", user.id, encrypt(message), typeof b.recipient === "string" ? b.recipient : "");
-                    return reply(res, { ok: true });
-                }
-                if (path === "/api/letters" && method === "POST") {
-                    lettersGate();
-                    const b = await jsonBody(req);
-                    lettersGate();
-                    const message = str(b.message, 10, 2000);
-                    const recipient = str(b.recipient);
-                    transaction(() => {
-                        if (recipient === user.id ||
-                            !one("SELECT id FROM users WHERE id=? AND active=1 AND role='employee'", recipient))
-                            fail(400, "Өөр ажилтан сонгоно уу.");
-                        const count = one("SELECT COUNT(*) AS n FROM letters WHERE sender=?", user.id).n;
-                        const partner = one("SELECT recipient FROM partners WHERE sender=?", user.id);
-                        if (!partner)
-                            fail(409, "Танд захианы хүн оноогдоогүй байна. Зохион байгуулагчид хандана уу.");
-                        if (!count && recipient !== partner.recipient)
-                            fail(400, "Эхний захиаг системээс оноосон хүнд бичнэ үү.");
-                        if (one("SELECT id FROM letters WHERE sender=? AND recipient=?", user.id, recipient))
-                            fail(409, "Энэ хүнд захиа бичсэн байна.");
-                        run("INSERT INTO letters VALUES(?,?,?,?,?)", randomUUID(), user.id, recipient, encrypt(message), now());
-                        run("DELETE FROM drafts WHERE sender=?", user.id);
-                    });
-                    return reply(res, { ok: true });
-                }
-                const letterPath = path.match(/^\/api\/letters\/([^/]+)$/);
-                if (letterPath && method === "GET") {
-                    if (!released())
-                        fail(403, "Захиа унших хэсгийг зохион байгуулагч нээнэ.");
-                    const letter = one("SELECT body FROM letters WHERE id=? AND recipient=?", letterPath[1], user.id);
-                    if (!letter)
-                        fail(404, "Захиа олдсонгүй.");
-                    return reply(res, { message: decrypt(letter.body) });
-                }
+                if (path === '/api/letters' || path.startsWith('/api/letters/')) fail(410, 'Нууц захиа даалгаврыг хассан.');
                 if (path === "/api/quiz" && method === "GET") {
                     if (user.role !== "admin" && !isOpen("quiz"))
                         fail(403, "Сорил хаалттай байна.");
@@ -411,10 +370,10 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                     if (method === "GET" && path === "/api/admin/data") {
                         return reply(res, {
                             settings: settings(),
-                            registrationLocked: !!settings().prepared || !!one('SELECT COUNT(*) n FROM partners').n,
+                            registrationLocked: !!settings().prepared,
                             access: taskAccess(),
-                            employees: all("SELECT id,username,name,department,role,active,facts FROM users ORDER BY name").map((u) => ({ ...u, facts: JSON.parse(u.facts) })),
-                            gifts: all("SELECT id,label,clue,second_clue,assigned,status,note,photo IS NOT NULL AS hasPhoto FROM gifts ORDER BY label"),
+                            employees: all("SELECT id,username,name,department,branch,role,active,facts,childhood_photo IS NOT NULL AS hasPhoto FROM users ORDER BY name").map((u) => ({ ...u, facts: JSON.parse(u.facts).slice(0, 2), photo: u.hasPhoto ? `/api/admin/employees/${u.id}/photo` : null })),
+                            gifts: all("SELECT id,label,clue,second_clue,branch,assigned,status,note,photo IS NOT NULL AS hasPhoto FROM gifts ORDER BY label"),
                             questions: all("SELECT * FROM questions ORDER BY position").map(({ image, correct_choices, ...q }) => ({
                                 ...q, answers: JSON.parse(q.answers), correctChoices: quizEngine.correctChoices({ ...q, correct_choices }),
                                 image: image ? '/api/quiz/questions/' + q.id + '/image' : null,
@@ -434,7 +393,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         transaction(() => {
                             assertRegistrationOpen(store);
                             if (one('SELECT id FROM users WHERE username=?', username)) fail(409, 'Нэвтрэх нэр давхардсан.');
-                            run("INSERT INTO users(id,username,name,department,role,password) VALUES(?,?,?,?,'employee',?)", randomUUID(), username, str(b.name, 2, 100), str(b.department || "—", 1, 100), hash);
+                            run("INSERT INTO users(id,username,name,department,branch,role,password) VALUES(?,?,?,?,?,'employee',?)", randomUUID(), username, str(b.name, 2, 100), str(b.department || "—", 1, 100), b.branch ? branch(b.branch) : '', hash);
                         });
                         return reply(res, { ok: true }, 201);
                     }
@@ -443,6 +402,25 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         const records = await prepareImport(b.csv, store, hashPassword);
                         insertImport(store, records);
                         return reply(res, { count: records.length, credentials: accessCsv(records) }, 201);
+                    }
+                    const employeePhoto = path.match(/^\/api\/admin\/employees\/([^/]+)\/photo$/);
+                    if (employeePhoto && method === 'GET') {
+                        const row = one("SELECT childhood_photo AS photo FROM users WHERE id=? AND role='employee'", employeePhoto[1]);
+                        if (!row?.photo) fail(404, 'Зураг олдсонгүй.');
+                        res.writeHead(200, { 'Content-Type': 'image/webp' }); return res.end(row.photo);
+                    }
+                    const employeeBranch = path.match(/^\/api\/admin\/employees\/([^/]+)\/branch$/);
+                    if (employeeBranch && method === 'PATCH') {
+                        const b = await jsonBody(req), selected = branch(b.branch);
+                        const person = one("SELECT id,branch FROM users WHERE id=? AND role='employee'", employeeBranch[1]);
+                        if (!person) fail(404, 'Ажилтан байхгүй.');
+                        if (selected !== person.branch) {
+                            if (isOpen('hunt')) fail(409, 'Бэлгийн эрлийг хаасны дараа салбарыг өөрчилнө үү.');
+                            const gift = one('SELECT branch FROM gifts WHERE assigned=?', person.id);
+                            if (gift && gift.branch !== selected) fail(409, 'Бэлэг оноогдсон ажилтны салбарыг өөрчлөхгүй.');
+                            run('UPDATE users SET branch=? WHERE id=?', selected, person.id);
+                        }
+                        return reply(res, { ok: true });
                     }
                     const ep = path.match(/^\/api\/admin\/employees\/([^/]+)$/);
                     if (ep && method === 'DELETE') {
@@ -456,17 +434,26 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         return reply(res, { ok: true });
                     }
                     if (ep && method === "PUT") {
-                        const b = await jsonBody(req);
-                        const target = one("SELECT * FROM users WHERE id=?", ep[1]);
-                        if (!target)
-                            fail(404, "Ажилтан байхгүй.");
-                        const facts = b.facts;
-                        if (!Array.isArray(facts) || facts.length !== 3)
-                            fail(400, "Гурван баримт оруулна уу.");
-                        const safeFacts = facts.map((f) => str(f, 5, 300));
-                        if (settings().prepared)
-                            fail(409, "Тоглоом эхэлсэн тул баримт өөрчлөхгүй.");
-                        run("UPDATE users SET name=?,department=?,facts=? WHERE id=?", str(b.name, 2, 100), str(b.department || "—", 1, 100), JSON.stringify(safeFacts), target.id);
+                        const b = await jsonBody(req, 8 * 1024 * 1024);
+                        const target = one("SELECT id FROM users WHERE id=? AND role='employee'", ep[1]);
+                        if (!target) fail(404, "Ажилтан байхгүй.");
+                        const name = str(b.name, 2, 100);
+                        if (!Array.isArray(b.facts) || b.facts.length !== 2) fail(400, "Хоёр баримт оруулна уу.");
+                        const safeFacts = b.facts.map(f => str(f, 5, 300));
+                        if (settings().prepared) fail(409, "Тоглоом бэлтгэсэн тул баримт, зураг өөрчлөхгүй.");
+                        if (b.imageData !== undefined && b.removeImage) fail(400, 'Зураг нэмэх, устгахыг зэрэг хийхгүй.');
+                        let image;
+                        if (b.imageData !== undefined) {
+                            if (typeof b.imageData !== 'string' || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(b.imageData)) fail(415, 'Зургийн утга буруу.');
+                            const bytes = Buffer.from(b.imageData.slice(b.imageData.indexOf(',') + 1), 'base64');
+                            if (bytes.length > 5 * 1024 * 1024) fail(413, 'Зураг 5 MB-аас бага байх ёстой.');
+                            try { image = await normalizePhoto(bytes); } catch { fail(415, 'Бүрэн, зөв JPG, PNG эсвэл WebP зураг оруулна уу.'); }
+                        }
+                        if (settings().prepared) fail(409, "Тоглоом бэлтгэсэн тул баримт, зураг өөрчлөхгүй.");
+                        transaction(() => {
+                            run('UPDATE users SET name=?,facts=? WHERE id=?', name, JSON.stringify(safeFacts), target.id);
+                            if (image !== undefined || b.removeImage === true) run('UPDATE users SET childhood_photo=? WHERE id=?', image ?? null, target.id);
+                        });
                         return reply(res, { ok: true });
                     }
                     const reset = path.match(/^\/api\/admin\/employees\/([^/]+)\/password$/);
@@ -483,28 +470,16 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         transaction(() => {
                             if (settings().prepared)
                                 fail(409, "Тоглоом аль хэдийн бэлэн.");
-                            const people = all("SELECT id,facts FROM users WHERE active=1 AND role='employee'");
+                            const people = all("SELECT id,facts,childhood_photo IS NOT NULL AS hasPhoto FROM users WHERE active=1 AND role='employee'");
                             if (people.length < 7)
                                 fail(400, "Тоглоом бэлдэхэд дор хаяж 7 ажилтан шаардлагатай.");
-                            if (people.some((p) => JSON.parse(p.facts).length !== 3))
-                                fail(400, "Ажилтан бүрийн гурван баримтыг бөглөнө үү.");
+                            if (people.some((p) => JSON.parse(p.facts).slice(0, 2).filter(f => typeof f === 'string' && f.trim().length >= 5 && f.trim().length <= 300).length !== 2))
+                                fail(400, "Ажилтан бүрийн хоёр баримтыг бөглөнө үү.");
+                            if (people.some(p => !p.hasPhoto)) fail(400, 'Ажилтан бүрийн бага насны зургийг оруулна уу.');
                             if (one("SELECT COUNT(*) AS n FROM gifts").n < people.length)
                                 fail(400, "Ажилтны тоогоор бэлгээ нэмнэ үү.");
-                            ensurePartners();
-                            const next = new Map(all("SELECT sender,recipient FROM partners").map((r) => [r.sender, r.recipient]));
-                            const ids = new Set(people.map((p) => p.id));
-                            const players = [];
-                            let cur = people[0].id;
-                            for (let k = 0; k < people.length && cur; k++) {
-                                players.push(cur);
-                                cur = next.get(cur);
-                            }
-                            if (next.size !== people.length ||
-                                cur !== people[0].id ||
-                                new Set(players).size !== people.length ||
-                                players.some((id) => !ids.has(id)))
-                                fail(409, "Захианы оноолт ажилтны жагсаалттай таарахгүй байна.");
-                            players.forEach((id, i) => shuffle([2, 3, 4, 5, 6]).forEach((offset, position) => run("INSERT INTO mystery(id,player,target,position) VALUES(?,?,?,?)", randomUUID(), id, players[(i + offset) % players.length], position)));
+                            giftReadiness();
+                            people.forEach((player, i) => shuffle(Array.from({ length: people.length - 1 }, (_, j) => j + 1)).slice(0, 5).forEach((offset, position) => run("INSERT INTO mystery(id,player,target,position) VALUES(?,?,?,?)", randomUUID(), player.id, people[(i + offset) % people.length].id, position)));
                             run("UPDATE settings SET prepared=1 WHERE id=1");
                         });
                         return reply(res, { ok: true });
@@ -512,15 +487,14 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                     if (path === '/api/admin/unprepare' && method === 'POST') {
                         transaction(() => {
                             const activity = one('SELECT COUNT(*) n FROM mystery WHERE chosen IS NOT NULL').n
-                                + one('SELECT COUNT(*) n FROM letters').n + one('SELECT COUNT(*) n FROM drafts').n
                                 + one('SELECT COUNT(*) n FROM gifts WHERE assigned IS NOT NULL').n
                                 + one('SELECT COUNT(*) n FROM quiz_players').n + one('SELECT COUNT(*) n FROM quiz_answers').n
                                 + one('SELECT COUNT(*) n FROM quiz_rounds').n;
                             if (activity || one('SELECT stage FROM quiz WHERE id=1').stage !== 'lobby')
                                 fail(409, 'Оролцогчид үйлдэл хийсэн тул оноолтыг цуцлахгүй.');
-                            run('DELETE FROM mystery'); run('DELETE FROM partners');
+                            run('DELETE FROM mystery');
                             run('UPDATE settings SET prepared=0 WHERE id=1');
-                            run('UPDATE task_controls SET opened=0');
+                            run("UPDATE task_controls SET opened=0 WHERE task<>'letters'");
                         });
                         return reply(res, { ok: true });
                     }
@@ -545,29 +519,28 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                     }
                     if (path === "/api/admin/tasks" && method === "PUT") {
                         const b = await jsonBody(req);
-                        if (!["mystery", "hunt", "letters", "quiz", "leaderboard"].includes(b.task) ||
+                        if (!["mystery", "hunt", "quiz", "leaderboard"].includes(b.task) ||
                             typeof b.open !== "boolean")
                             fail(400, "Таск эсвэл төлөв буруу.");
+                        if (b.task === "hunt" && b.open) giftReadiness();
                         run("UPDATE task_controls SET opened=? WHERE task=?", Number(b.open), b.task);
-                        if (b.task === "letters" && b.open)
-                            transaction(ensurePartners);
                         return reply(res, { access: taskAccess() });
                     }
                     if (path === "/api/admin/gifts" && method === "POST") {
                         const b = await jsonBody(req);
                         if (one("SELECT COUNT(*) AS n FROM gifts").n >= 100)
                             fail(400, "100 бэлэг бүртгэгдсэн байна.");
-                        run("INSERT INTO gifts(id,label,clue,second_clue) VALUES(?,?,?,?)", randomUUID(), str(b.label, 1, 100), str(b.clue, 5, 500), str(b.second_clue, 5, 500));
+                        run("INSERT INTO gifts(id,label,clue,second_clue,branch) VALUES(?,?,?,?,?)", randomUUID(), str(b.label, 1, 100), str(b.clue, 5, 500), str(b.second_clue, 5, 500), b.branch ? branch(b.branch) : '');
                         return reply(res, { ok: true }, 201);
                     }
                     const gp = path.match(/^\/api\/admin\/gifts\/([^/]+)$/);
                     if (gp && method === 'DELETE') {
-                        const g = one('SELECT assigned FROM gifts WHERE id=?', gp[1]);
+                        const g = one('SELECT assigned,branch FROM gifts WHERE id=?', gp[1]);
                         if (!g) fail(404, 'Бэлэг байхгүй.');
                         if (g.assigned) fail(409, 'Оноогдсон бэлгийг устгахгүй.');
                         if (settings().prepared && one('SELECT COUNT(*) n FROM gifts').n <= employees().length)
                             fail(409, 'Ажилтан бүрт нэг бэлэг үлдээх шаардлагатай.');
-                        run('DELETE FROM gifts WHERE id=?', gp[1]);
+                        transaction(() => { run('DELETE FROM gifts WHERE id=?', gp[1]); if (settings().prepared) giftReadiness(); });
                         return reply(res, { ok: true });
                     }
                     if (gp && method === "PUT") {
@@ -577,7 +550,9 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                             fail(404, "Бэлэг байхгүй.");
                         if (g.assigned)
                             fail(409, "Оноогдсон бэлгийн сэжүүрийг өөрчлөхгүй.");
-                        run("UPDATE gifts SET label=?,clue=?,second_clue=? WHERE id=?", str(b.label, 1, 100), str(b.clue, 5, 500), str(b.second_clue, 5, 500), g.id);
+                        const selected = b.branch === undefined ? g.branch : branch(b.branch);
+                        if (selected !== g.branch && isOpen('hunt')) fail(409, 'Бэлгийн эрлийг хаасны дараа салбарыг өөрчилнө үү.');
+                        run("UPDATE gifts SET label=?,clue=?,second_clue=?,branch=? WHERE id=?", str(b.label, 1, 100), str(b.clue, 5, 500), str(b.second_clue, 5, 500), selected, g.id);
                         return reply(res, { ok: true });
                     }
                     const review = path.match(/^\/api\/admin\/gifts\/([^/]+)\/review$/);

@@ -18,11 +18,15 @@ test('UI: administrator configures the event and all employee tasks reach the da
     const password = 'ui-test-password-2026', hash = await hashPassword(password);
     run("INSERT INTO users(id,username,name,role,password) VALUES('admin','organizer','Test Admin','admin',?)", hash);
     for (let i = 0; i < 7; i++) {
-        run("INSERT INTO users(id,username,name,department,role,password,facts) VALUES(?,?,?,'Team','employee',?,?)", 'u' + i, 'person' + i, 'Person ' + i, hash, JSON.stringify(['First fact ' + i, 'Second fact ' + i, 'Third fact ' + i]));
+        run("INSERT INTO users(id,username,name,department,role,password,facts) VALUES(?,?,?,'Team','employee',?,?)", 'u' + i, 'person' + i, 'Person ' + i, hash, JSON.stringify(['First fact ' + i, 'Second fact ' + i]));
         run('INSERT INTO gifts(id,label,clue,second_clue) VALUES(?,?,?,?)', 'g' + i, 'Gift ' + i, 'First gift clue', 'Second gift clue');
     }
+    const childhood = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'green' } }).png().toBuffer();
+    run("UPDATE users SET childhood_photo=? WHERE role='employee'", childhood);
     for (let i = 0; i < 9; i++) run('INSERT INTO questions(id,question,answers,correct,explanation,category,seconds,position) VALUES(?,?,?,?,?,?,?,?)', 'q' + i, 'Question ' + i, JSON.stringify(['One','Two','Three','Four']), 0, 'Explanation', i < 4 ? 'newyear' : 'company', 120, i);
     await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+    run("UPDATE users SET branch='ub' WHERE role='employee'");
+    run("UPDATE gifts SET branch='ub'");
     const base = 'http://127.0.0.1:' + app.server.address().port;
     const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: base });
     const originalFetch = globalThis.fetch;
@@ -86,13 +90,29 @@ test('UI: administrator configures the event and all employee tasks reach the da
     await screen.findByText('Тохиргоо хадгалагдлаа.');
 
     await press('Ажилтнууд');
-    change('CSV мэдээлэл', 'name,email,department,fact1,fact2,fact3\nNew UI Person,new@example.com,New Team,First valid fact,Second valid fact,Third valid fact\n');
+    fireEvent.change(screen.getByLabelText('Person 0 салбар'), { target: { value: 'uvurkhangai' } });
+    await waitFor(() => assert.equal(one("SELECT branch FROM users WHERE id='u0'").branch, 'uvurkhangai'));
+    await waitFor(() => assert.equal(screen.getByLabelText('Person 0 салбар').disabled, false));
+    fireEvent.change(screen.getByLabelText('Person 0 салбар'), { target: { value: 'ub' } });
+    await waitFor(() => assert.equal(one("SELECT branch FROM users WHERE id='u0'").branch, 'ub'));
+
+    change('CSV мэдээлэл', 'name,email,department,branch,fact1,fact2\nNew UI Person,new@example.com,New Team,ub,First valid fact,Second valid fact\n');
     await press('CSV импортлох');
     const access = await screen.findByLabelText('Үүсгэсэн нэвтрэх мэдээлэл');
     const [, [, username, , generatedPassword]] = parseCsv(access.value);
     const employee = one('SELECT id FROM users WHERE username=?', username);
     assert.ok(employee); assert.equal(one('SELECT COUNT(*) n FROM users').n, 9);
+    const employeeRow = (await screen.findByText('New UI Person', { selector: 'strong' })).closest('.simple-list > div');
+    fireEvent.click(within(employeeRow).getByRole('button', { name: 'Баримт / Зураг' }));
+    assert.equal(screen.queryByLabelText('Хэлтэс'), null);
+    assert.equal(screen.queryByLabelText('Баримт 3'), null);
+    fireEvent.change(screen.getByLabelText('Бага насны зураг'), { target: { files: [new dom.window.File([childhood], 'childhood.png', { type: 'image/png' })] } });
+    await waitFor(() => assert.equal(button('Хадгалах').disabled, false));
+    await press('Хадгалах');
+    await waitFor(() => assert.ok(one('SELECT childhood_photo FROM users WHERE id=?', employee.id).childhood_photo));
+    await waitFor(() => assert.equal(screen.queryByRole('button', { name: 'Хадгалах', exact: true }), null));
     await press('Бэлгүүд'); await press('Бэлэг нэмэх');
+    change('Салбар', 'ub');
     change('Бэлгийн дугаар / нэр', 'New UI Gift'); change('Эхний сэжүүр', 'First new UI clue'); change('Хоёр дахь сэжүүр', 'Second new UI clue');
     await waitFor(() => assert.equal(button('Хадгалах').disabled, false));
     await press('Хадгалах');
@@ -118,7 +138,8 @@ test('UI: administrator configures the event and all employee tasks reach the da
     await press('Тойм'); await press('Оноолтыг үүсгэж бэлдэх');
     await screen.findByRole('button', { name: 'Тоглоом бэлтгэгдсэн', exact: true });
     await press('Нээлт');
-    for (const name of ['Энэ хэн бэ?', 'Бэлгийн эрэл', 'Нууц захиа', 'Шинэ жилийн сорил', 'Ид шидийн тайлал']) {
+    assert.equal(screen.queryByText('Нууц захиа'), null);
+    for (const name of ['Энэ хэн бэ?', 'Бэлгийн эрэл', 'Шинэ жилийн сорил', 'Ид шидийн тайлал']) {
         const card = screen.getByText(name, { selector: 'strong', exact: true }).closest('.day-control');
         await waitFor(() => assert.equal(within(card).getByRole('button').disabled, false));
         fireEvent.click(within(card).getByRole('button', { name: 'Нээх', exact: true }));
@@ -141,6 +162,7 @@ test('UI: administrator configures the event and all employee tasks reach the da
 
     fireEvent.click(nav('Энэ хэн бэ?'));
     for (const q of app.store.all('SELECT m.*,u.name FROM mystery m JOIN users u ON u.id=m.target WHERE m.player=? ORDER BY m.position', employee.id)) {
+        assert.ok((await screen.findByAltText('Бага насны зураг')).getAttribute('src').startsWith('/api/mystery/'));
         const target = screen.getByText(q.name, { selector: 'strong', exact: true }).closest('button');
         await waitFor(() => assert.equal(target.disabled, false)); fireEvent.click(target);
         await press('Хариултаа илгээх');
@@ -148,15 +170,7 @@ test('UI: administrator configures the event and all employee tasks reach the da
         if (q.position < 4) await screen.findByText('Асуулт ' + (q.position + 2) + ' / 5');
     }
     await screen.findByText('Бүх 5 асуултаа дуусгалаа!'); assert.equal(app.score(employee.id).mystery, 100);
-    fireEvent.click(nav('Нууц захиа'));
-    change('Таны сайхан үг', 'A warm first letter from the UI'); await press('Захиагаа битүүмжлэх');
-    await waitFor(() => assert.equal(app.score(employee.id).letters, 50));
-    await screen.findByLabelText('Хүлээн авагч');
-    const recipient = one("SELECT id FROM users WHERE role='employee' AND id<>? AND id<>(SELECT recipient FROM partners WHERE sender=?) LIMIT 1", employee.id, employee.id).id;
-    change('Хүлээн авагч', recipient); change('Таны сайхан үг', 'A warm second letter from the UI'); await press('Захиагаа битүүмжлэх');
-    await waitFor(() => assert.equal(app.score(employee.id).letters, 100));
-    await waitFor(() => assert.equal(screen.getByLabelText('Таны сайхан үг').value, ''));
-
+    assert.equal(screen.queryByRole('button', { name: 'Нууц захиа', exact: true }), null);
     fireEvent.click(nav('Бэлгийн эрэл')); await press('Хүрдийг эргүүлэх');
     await screen.findByRole('button', { name: 'Эрх ашиглагдсан' }, { timeout: 5000 });
     const file = new File([png], 'proof.png', { type: 'image/png' });
@@ -164,11 +178,11 @@ test('UI: administrator configures the event and all employee tasks reach the da
     await press('Зургаа илгээх');
     await screen.findByText('Зургийг шалгаж байна. Баталсны дараа 100 оноо нэмэгдэнэ.');
     const gift = one('SELECT id FROM gifts WHERE assigned=?', employee.id).id;
-    fireEvent.click(nav('Оноо')); await screen.findByText('200 / 400');
+    fireEvent.click(nav('Оноо')); await screen.findAllByText('100 / 300');
     const adminLogin = await external('/auth/login', { username: 'organizer', password });
     const adminCookie = adminLogin.headers.get('set-cookie').split(';')[0];
     await act(async () => { await external('/admin/gifts/' + gift + '/review', { status: 'approved' }, adminCookie); });
-    await screen.findByText('300 / 400', {}, { timeout: 7000 });
+    await screen.findByText('200 / 300', {}, { timeout: 7000 });
 
     fireEvent.click(nav('Сорил'));
     await screen.findByRole('button', { name: 'Сорилд нэгдэх' }); await press('Сорилд нэгдэх');

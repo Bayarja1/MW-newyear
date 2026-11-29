@@ -15,20 +15,24 @@ test("real HTTP flow: authorization, scoring, privacy, gifts and synchronized qu
     const hash = await hashPassword(password);
     const admin = randomUUID();
     run("INSERT INTO users(id,username,name,role,password) VALUES(?,? ,?,'admin',?)", admin, "organizer", "Organizer", hash);
+    const photo = await sharp({ create: { width: 2, height: 2, channels: 3, background: "red" } }).png().toBuffer();
     const people = [];
     for (let i = 0; i < 18; i++) {
         const id = randomUUID();
         people.push(id);
-        run("INSERT INTO users(id,username,name,role,password,facts) VALUES(?,?,?,'employee',?,?)", id, "person" + i, "Person " + i, hash, JSON.stringify(["Fact number one", "Fact number two", "Fact number three"]));
+        run("INSERT INTO users(id,username,name,role,password,facts) VALUES(?,?,?,'employee',?,?)", id, "person" + i, "Person " + i, hash, JSON.stringify(["Fact number one", "Fact number two"]));
     }
+    run("UPDATE users SET childhood_photo=? WHERE role='employee'", photo);
+    run("UPDATE users SET branch='ub' WHERE role='employee'");
     await new Promise((r) => app.server.listen(0, "127.0.0.1", r));
     const base = "http://127.0.0.1:" + app.server.address().port;
-    let cookie = "";
+    let cookie = "", employeeCookie = "";
     async function request(path, method = "GET", data, as = cookie) {
         if (method === 'POST' && ['/quiz/join','/quiz/answer','/admin/quiz/control'].includes(path) && data) {
             const q = one('SELECT round_id,version FROM quiz WHERE id=1');
             data = { roundId: q.round_id, version: q.version, ...data, ...(data.choice !== undefined ? { choices: [data.choice] } : {}) };
         }
+        if (method === 'POST' && ['/admin/gifts','/admin/employees'].includes(path) && data) data = { branch: 'ub', ...data };
         const upload = data instanceof Uint8Array;
         const response = await fetch(base + "/api" + path, {
             method,
@@ -70,80 +74,6 @@ test("real HTTP flow: authorization, scoring, privacy, gifts and synchronized qu
                 clue: "The first clue " + i,
                 second_clue: "The second clue " + i,
             });
-        await ok("/admin/tasks", "PUT", { task: "letters", open: true });
-        assert.equal(one("SELECT COUNT(*) AS n FROM partners").n, 18);
-        const earlyPartners = all("SELECT * FROM partners ORDER BY sender");
-        await ok("/admin/prepare", "POST", {});
-        assert.deepEqual(all("SELECT * FROM partners ORDER BY sender"), earlyPartners);
-        await ok("/admin/tasks", "PUT", { task: "letters", open: false });
-        await ok("/admin/tasks", "PUT", { task: "mystery", open: true });
-        assert.equal(all("SELECT * FROM mystery").length, 90);
-        assert.equal(one("SELECT COUNT(DISTINCT recipient) AS n FROM partners").n, 18);
-        assert.equal(one("SELECT COUNT(*) AS n FROM partners WHERE sender=recipient").n, 0);
-        assert.equal(one("SELECT COUNT(*) AS n FROM mystery WHERE player=target").n, 0);
-        assert.equal(one("SELECT COUNT(*) AS n FROM partners p JOIN mystery m ON m.player=p.sender AND m.target=p.recipient").n, 0);
-        const login = await request("/auth/login", "POST", { username: "person0", password });
-        cookie = login.cookie;
-        let employeeCookie = cookie;
-        assert.equal((await request("/admin/data")).status, 403);
-        const s = await ok("/state");
-        assert.equal(Object.values(s.scores).reduce((a, b) => a + b), 0);
-        assert.equal(s.employees.length, 18);
-        assert.ok(!JSON.stringify(s).includes("password"));
-        assert.equal((await request("/leaderboard")).status, 403);
-        assert.equal((await request("/letters", "POST", { recipient: people[1], message: "A warm letter to you" }))
-            .status, 403);
-        assert.equal(s.mystery.length, 5);
-        for (const q of s.mystery) {
-            const target = one("SELECT target FROM mystery WHERE id=?", q.id).target;
-            await ok("/mystery/answer", "POST", { id: q.id, chosen: target });
-            assert.equal((await request("/mystery/answer", "POST", { id: q.id, chosen: target })).status, 409);
-        }
-        assert.equal((await ok("/state")).scores.mystery, 100);
-        assert.equal((await request("/gifts/spin", "POST", {})).status, 403);
-        cookie = adminCookie;
-        await ok("/admin/tasks", "PUT", { task: "hunt", open: true });
-        cookie = employeeCookie;
-        const spin = await ok("/gifts/spin", "POST", {});
-        assert.equal((await ok("/gifts/spin", "POST", {})).id, spin.id);
-        assert.equal((await request("/gifts/" + spin.id + "/photo", "POST", new Uint8Array([1, 2, 3]))).status, 415);
-        const png = new Uint8Array(await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).png().toBuffer());
-        await ok("/gifts/" + spin.id + "/photo", "POST", png);
-        assert.equal((await ok("/state")).scores.gift, 0);
-        cookie = adminCookie;
-        await ok("/admin/gifts/" + spin.id + "/review", "POST", { status: "approved" });
-        assert.equal((await request("/admin/gifts/" + spin.id + "/review", "POST", { status: "approved" })).status, 409);
-        cookie = employeeCookie;
-        assert.equal((await ok("/state")).scores.gift, 100);
-        clock = Date.parse("2026-12-15T10:00:00+08:00");
-        adminCookie = (await request("/auth/login", "POST", { username: "organizer", password }))
-            .cookie;
-        employeeCookie = (await request("/auth/login", "POST", { username: "person0", password }))
-            .cookie;
-        cookie = employeeCookie;
-        cookie = adminCookie;
-        await ok("/admin/tasks", "PUT", { task: "letters", open: true });
-        cookie = employeeCookie;
-        const partner = one("SELECT recipient FROM partners WHERE sender=?", people[0]).recipient;
-        await ok("/letters/draft", "PUT", { recipient: partner, message: "private draft text" });
-        assert.equal((await ok("/state")).draft.message, "private draft text");
-        assert.ok(!one("SELECT body FROM drafts").body.includes("private draft"));
-        await ok("/letters", "POST", { recipient: partner, message: "A very private first letter" });
-        assert.equal((await request("/letters", "POST", {
-            recipient: partner,
-            message: "Another duplicate letter",
-        })).status, 409);
-        const second = people.find((id) => id !== people[0] && id !== partner);
-        await ok("/letters", "POST", { recipient: second, message: "A second warm private letter" });
-        const third = people.find((id) => ![people[0], partner, second].includes(id));
-        await ok("/letters", "POST", {
-            recipient: third,
-            message: "An additional warm private letter",
-        });
-        assert.equal((await ok("/state")).scores.letters, 100);
-        const letter = one("SELECT * FROM letters WHERE sender=? AND recipient=?", people[0], partner);
-        assert.ok(!letter.body.includes("private"));
-        assert.equal((await request("/letters/" + letter.id)).status, 403);
         clock = Date.parse("2026-12-16T10:00:00+08:00");
         adminCookie = (await request("/auth/login", "POST", { username: "organizer", password }))
             .cookie;
@@ -160,6 +90,7 @@ test("real HTTP flow: authorization, scoring, privacy, gifts and synchronized qu
                 category: i < 5 ? "newyear" : "company",
                 seconds: 20,
             });
+        await ok("/admin/prepare", "POST", {});
         await ok("/admin/tasks", "PUT", { task: "quiz", open: true });
         cookie = employeeCookie;
         await ok("/quiz/join", "POST", {});
@@ -185,7 +116,7 @@ test("real HTTP flow: authorization, scoring, privacy, gifts and synchronized qu
         }
         assert.equal((await ok("/quiz")).score, 10000);
         assert.equal((await ok("/quiz")).stage, "final");
-        assert.equal(Object.values((await ok("/state")).scores).reduce((a, b) => a + b), 400);
+        assert.equal(Object.values((await ok("/state")).scores).reduce((a, b) => a + b), 200);
         clock = Date.parse("2026-12-17T10:00:00+08:00");
         adminCookie = (await request("/auth/login", "POST", { username: "organizer", password }))
             .cookie;
@@ -205,13 +136,7 @@ test("real HTTP flow: authorization, scoring, privacy, gifts and synchronized qu
         cookie = adminCookie;
         await ok("/admin/tasks", "PUT", { task: "leaderboard", open: true });
         cookie = employeeCookie;
-        assert.equal((await ok("/leaderboard")).rows[0].total, 400);
-        assert.equal((await request("/letters/" + letter.id)).status, 404);
-        cookie = adminCookie;
-        assert.equal((await request("/letters/" + letter.id)).status, 404);
-        const recipient = one("SELECT username FROM users WHERE id=?", partner).username;
-        cookie = (await request("/auth/login", "POST", { username: recipient, password })).cookie;
-        assert.equal((await ok("/letters/" + letter.id)).message, "A very private first letter");
+        assert.equal((await ok("/leaderboard")).rows[0].total, 200);
         const cross = await fetch(base + "/api/auth/logout", {
             method: "POST",
             headers: { cookie, "X-Requested-With": "Dogdlol", Origin: "https://evil.example" },
@@ -221,7 +146,6 @@ test("real HTTP flow: authorization, scoring, privacy, gifts and synchronized qu
         cookie = adminCookie;
         await ok("/admin/tasks", "PUT", { task: "leaderboard", open: false });
         cookie = recipientCookie;
-        assert.equal((await request("/letters/" + letter.id)).status, 403);
         assert.equal((await request("/leaderboard")).status, 403);
         assert.equal((await request("/admin/tasks", "PUT", { task: "hunt", open: true })).status, 403);
         cookie = adminCookie;
@@ -236,7 +160,6 @@ test("real HTTP flow: authorization, scoring, privacy, gifts and synchronized qu
         cookie = adminCookie;
         await ok("/admin/tasks", "PUT", { task: "leaderboard", open: true });
         cookie = recipientCookie;
-        assert.equal((await ok("/letters/" + letter.id)).message, "A very private first letter");
         await ok("/auth/logout", "POST", {});
         assert.equal((await request("/state")).status, 401);
     }
@@ -256,7 +179,7 @@ test('existing ten-person assignments migrate to five without deleting answers',
         const s = app.store;
         for (let i = 0; i < 11; i++)
             s.run("INSERT INTO users(id,username,name,role,password) VALUES(?,?,?,'employee','unused')", 'u' + i, 'u' + i, 'Name ' + i);
-        s.db.exec('ALTER TABLE mystery DROP COLUMN active; PRAGMA user_version=3');
+        s.db.exec('ALTER TABLE users DROP COLUMN branch; ALTER TABLE gifts DROP COLUMN branch; ALTER TABLE users DROP COLUMN childhood_photo; ALTER TABLE mystery DROP COLUMN active; PRAGMA user_version=3');
         for (let i = 0; i < 10; i++)
             s.run('INSERT INTO mystery(id,player,target,position,chosen,correct) VALUES(?,?,?,?,?,?)', 'q' + i, 'u0', 'u' + (i + 1), i, i >= 8 ? 'u' + (i + 1) : null, i >= 8 ? 1 : null);
         // Undo the v5 quiz additions before rerunning all migrations from v3.

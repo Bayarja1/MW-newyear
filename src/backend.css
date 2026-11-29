@@ -1144,3 +1144,17 @@
     animation: none;
   }
 }
+
+.childhood-photo {
+    display: block;
+    width: 100%;
+    max-height: 380px;
+    object-fit: contain;
+    margin: 20px auto;
+    border-radius: 16px;
+    background: #f5f0e5;
+}
+
+.employee-branch { min-width: 130px; }
+.simple-list > div { display: flex; flex-wrap: wrap; }
+.simple-list > div > span:nth-child(2) { flex: 1; min-width: 140px; }

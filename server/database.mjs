@@ -102,6 +102,15 @@ export function openDatabase(directory) {
         } catch (e) { db.exec('ROLLBACK'); throw e; }
         finally { db.exec('PRAGMA foreign_keys=ON'); }
     }
+    if (db.prepare('PRAGMA user_version').get().user_version < 6) {
+        db.exec('BEGIN IMMEDIATE; ALTER TABLE users ADD COLUMN childhood_photo BLOB; PRAGMA user_version=6; COMMIT;');
+    }
+    if (db.prepare('PRAGMA user_version').get().user_version < 7) {
+        db.exec("BEGIN IMMEDIATE; ALTER TABLE users ADD COLUMN branch TEXT NOT NULL DEFAULT '' CHECK(branch IN ('','ub','uvurkhangai')); ALTER TABLE gifts ADD COLUMN branch TEXT NOT NULL DEFAULT '' CHECK(branch IN ('','ub','uvurkhangai')); PRAGMA user_version=7; COMMIT;");
+    }
+    if (db.prepare('PRAGMA user_version').get().user_version < 8) {
+        db.exec("BEGIN IMMEDIATE; UPDATE task_controls SET opened=0 WHERE task='letters'; PRAGMA user_version=8; COMMIT;");
+    }
     const one = (sql, ...params) => db.prepare(sql).get(...params);
     const all = (sql, ...params) => db.prepare(sql).all(...params);
     const run = (sql, ...params) => db.prepare(sql).run(...params);

@@ -3,9 +3,12 @@ import { api, ApiError, type AppState, type AdminData, type Gift, type Scores, t
 import { Brand, SantaVillage, Snowfall, Celebration, Icon, SantaFlight, SnowImp, } from "./components/Festive";
 import { useDepth } from "./components/Depth";
 import "./backend.css";
+import { EmployeeFactsEditor } from "./components/EmployeeFactsEditor";
 import { QuizGame } from "./components/QuizGame";
 import { QuizQuestionEditor } from "./components/QuizQuestionEditor";
-type Page = "home" | "mystery" | "hunt" | "letters" | "quiz" | "leaderboard" | "admin" | "profile";
+const branchLabel = (key: string) => key === 'ub' ? 'УБ' : key === 'uvurkhangai' ? 'Өвөрхангай' : 'Салбар сонгоогүй';
+const branchOptions = <><option value="">Салбар сонгох</option><option value="ub">УБ</option><option value="uvurkhangai">Өвөрхангай</option></>;
+type Page = "home" | "mystery" | "hunt" | "quiz" | "leaderboard" | "admin" | "profile";
 const nav: {
     id: Page;
     label: string;
@@ -14,12 +17,11 @@ const nav: {
     { id: "home", label: "Миний долоо хоног", icon: "⌂" },
     { id: "mystery", label: "Энэ хэн бэ?", icon: "?" },
     { id: "hunt", label: "Бэлгийн эрэл", icon: "◇" },
-    { id: "letters", label: "Нууц захиа", icon: "✉" },
     { id: "quiz", label: "Сорил", icon: "◆" },
     { id: "leaderboard", label: "Оноо", icon: "♛" },
     { id: "admin", label: "Удирдлага", icon: "⚙" },
 ];
-const total = (s: Scores) => s.mystery + s.gift + s.letters + s.quiz;
+const total = (s: Scores) => s.mystery + s.gift + s.quiz;
 const tasks: {
     id: TaskKey;
     label: string;
@@ -29,19 +31,13 @@ const tasks: {
     {
         id: "mystery",
         label: "Энэ хэн бэ?",
-        detail: "Гурван баримт · 5 хамтрагч",
+        detail: "Хоёр баримт · 5 хамтрагч",
         points: "100 хүртэл оноо",
     },
     {
         id: "hunt",
         label: "Бэлгийн эрэл",
         detail: "Хүрдээ эргүүл · Бэлгээ ол",
-        points: "100 хүртэл оноо",
-    },
-    {
-        id: "letters",
-        label: "Нууц захиа",
-        detail: "Хоёр хүнд сайхан үгээ бичээрэй",
         points: "100 хүртэл оноо",
     },
     {
@@ -53,8 +49,8 @@ const tasks: {
     {
         id: "leaderboard",
         label: "Ид шидийн тайлал",
-        detail: "Захиа унших · Онооны самбар",
-        points: "Нийт 400 оноо",
+        detail: "Гурван даалгаврын нийт оноо",
+        points: "Нийт 300 оноо",
     },
 ];
 const taskOpen = (state: AppState, key: TaskKey) => state.access.some((a) => a.task === key && a.open);
@@ -63,8 +59,7 @@ const visiblePage = (state: AppState, page: Page) => page === "home" ||
     (page === "admin"
         ? state.me.role === "admin"
         : state.me.role === "admin" ||
-            taskOpen(state, page as TaskKey) ||
-            (page === "letters" && state.released));
+            taskOpen(state, page as TaskKey));
 function Header({ eyebrow, title, intro }: {
     eyebrow: string;
     title: string;
@@ -148,34 +143,6 @@ function Login({ onLogin }: {
       </form>
     </main>);
 }
-function Community({ state }: {
-    state: AppState;
-}) {
-    const count = state.employees.length;
-    return (<section className="community-card panel">
-      <div>
-        <span className="eyebrow">Хамтын ид шид</span>
-        <h2>
-          {count} захиа — {count} гэрэл
-        </h2>
-        <p>Хүн бүрийн анхны битүүмжилсэн захиа гацуурын нэг чимгийг асаана.</p>
-        <div className="progress-label">
-          <strong>
-            {state.community} / {count} хүн захиагаа бичсэн
-          </strong>
-        </div>
-        <div className="progress">
-          <i style={{ width: `${count ? (state.community / count) * 100 : 0}%` }}/>
-        </div>
-        {count > 0 && state.community === count && (<div className="success-note">Бүх гэрэл аслаа. Хамтын зорилго биеллээ!</div>)}
-      </div>
-      <div className="community-stars">
-        {state.employees.map((p, i) => (<span key={p.id} className={i < state.community ? "lit" : ""}>
-            ✦
-          </span>))}
-      </div>
-    </section>);
-}
 function Home({ state, navigate }: {
     state: AppState;
     navigate: (p: Page) => void;
@@ -196,7 +163,7 @@ function Home({ state, navigate }: {
           <div className="hero-stats">
             <div className="stat">
               <small>Миний оноо</small>
-              <strong>{total(state.scores)} / 400</strong>
+              <strong>{total(state.scores)} / 300</strong>
             </div>
             <div className="stat">
               <small>Оролцогчид</small>
@@ -230,7 +197,19 @@ function Home({ state, navigate }: {
               <span className="door-points">{t.points}</span>
             </div>))}
         </div>
-        <Community state={state}/>
+        <section className="community-card panel" aria-label="Бэлгийн хамтын явц">
+          <div>
+            <span className="eyebrow">ХАМТЫН ИД ШИД</span>
+            <h2>{state.giftProgress.total} бэлэг — {state.giftProgress.approved} баяр</h2>
+            <p>Бэлгээ олсон зургаа илгээж, баталгаажуулах бүрд нэг гэрэл асна.</p>
+            <div className="progress-label"><strong>{state.giftProgress.approved} / {state.giftProgress.total} бэлэг баталгаажсан</strong></div>
+            <div className="progress"><i style={{ width: `${state.giftProgress.total ? state.giftProgress.approved / state.giftProgress.total * 100 : 0}%` }}/></div>
+            {state.giftProgress.total > 0 && state.giftProgress.approved === state.giftProgress.total && <div className="success-note">Бүх бэлэг олдож баталгаажлаа. Баярын ид шид бүрдлээ!</div>}
+          </div>
+          <div className="community-stars" aria-label={`${state.giftProgress.approved} гэрэл ассан`}>
+            {Array.from({ length: state.giftProgress.total }, (_, i) => <span key={i} className={i < state.giftProgress.approved ? 'lit' : ''}>✦</span>)}
+          </div>
+        </section>
       </section>
     </main>);
 }
@@ -251,7 +230,7 @@ function Mystery({ state, refresh }: {
         <p>Таны оноо: {state.scores.mystery} / 100</p>
       </Empty>);
     return (<main className="page-shell">
-      <Header eyebrow="100 хүртэл оноо" title="Энэ хэн бэ?" intro="Гурван баримтын эзнийг нийт хамтрагчдаасаа сонгоорой."/>
+      <Header eyebrow="100 хүртэл оноо" title="Энэ хэн бэ?" intro="Бага насны зураг болон хоёр баримтад үндэслэн хэн болохыг таагаарай."/>
       <div className="game-layout">
         <section className="mystery-card">
           <div className="card-top">
@@ -264,6 +243,7 @@ function Mystery({ state, refresh }: {
             </div>
             <h2>Би хэн бэ?</h2>
           </div>
+          {current.photo && <img className="childhood-photo" src={current.photo} alt="Бага насны зураг"/>}
           <ol className="facts">
             {current.facts.map((f, i) => (<li key={i}>
                 <b>0{i + 1}</b>
@@ -284,7 +264,7 @@ function Mystery({ state, refresh }: {
                   <span className="avatar">{p.name[0]}</span>
                   <span>
                     <strong>{p.name}</strong>
-                    <small>{p.department}</small>
+
                   </span>
                 </button>))}
           </div>
@@ -335,7 +315,7 @@ function Hunt({ state, refresh }: {
     }, [file]);
     const gift = state.gift;
     return (<main className="page-shell">
-      <Header eyebrow="100 хүртэл оноо" title="Нуугдсан бэлгийн эрэл" intro="Хүн бүрт давтагдашгүй нэг бэлэг, нэг сэжүүр."/>
+      <Header eyebrow="100 хүртэл оноо" title="Нуугдсан бэлгийн эрэл" intro="Өөрийн салбарын бэлгээс хүн бүрт давтагдашгүй нэг бэлэг онооно."/>
       <div className="hunt-layout">
         <section className="wheel-wrap panel">
           <div className="wheel-pointer"/>
@@ -404,174 +384,6 @@ function Hunt({ state, refresh }: {
       </div>
     </main>);
 }
-function Letters({ state, refresh }: {
-    state: AppState;
-    refresh: () => Promise<void>;
-}) {
-    const nameOf = (id: string | null) => state.employees.find((p) => p.id === id)?.name || "";
-    const firstSent = !!state.partner && state.sent.some((l) => l.recipient === state.partner);
-    const step: 1 | 2 = firstSent ? 2 : 1;
-    const chosenLetter = state.sent.find((l) => l.recipient !== state.partner);
-    const [choice, setChoice] = useState(state.draft?.recipient && state.draft.recipient !== state.partner
-        ? state.draft.recipient
-        : ""), [message, setMessage] = useState(state.draft?.message || ""), [opened, setOpened] = useState<{
-        id: string;
-        message: string;
-    } | null>(null), [saved, setSaved] = useState("");
-    const [draftRetry, setDraftRetry] = useState(0);
-    const recipient = step === 1 ? state.partner || "" : choice;
-    const setRecipient = setChoice;
-    const { busy, error, run } = useAction();
-    const saving = useRef(false);
-    const dirty = useRef(false);
-    const draftVersion = useRef(0);
-    useEffect(() => {
-        if (!dirty.current || !taskOpen(state, "letters"))
-            return;
-        const v = ++draftVersion.current;
-        const timer = setTimeout(async () => {
-            if (!dirty.current || v !== draftVersion.current)
-                return;
-            saving.current = true;
-            try {
-                await api("/letters/draft", "PUT", { recipient, message });
-                if (v === draftVersion.current)
-                    setSaved("Ноорог хадгалагдсан");
-            }
-            catch {
-                setSaved("Ноорог хадгалагдсангүй. Дахин бичиж эсвэл илгээнэ үү.");
-            }
-            finally {
-                saving.current = false;
-            }
-        }, 900);
-        return () => clearTimeout(timer);
-    }, [recipient, message, taskOpen(state, "letters"), draftRetry]);
-    return (<main className="page-shell letters-page">
-      <Header eyebrow="100 хүртэл оноо" title="Чамд хэлэх нэг сайхан үг" intro="1-р захиаг системээс оноосон хүндээ, 2-р захиаг хүссэн хүндээ бичнэ. Тус бүр 50 оноо."/>
-      <ol className="letter-steps">
-        <li className={firstSent ? "done" : "active"}>
-          <b>{firstSent ? "✓" : "1"}</b>
-          <span>
-            Системээс оноосон хүн
-            <strong>{nameOf(state.partner) || "Оноолт хүлээгдэж байна"}</strong>
-          </span>
-          <em>{firstSent ? "Илгээсэн · 50" : "Заавал"}</em>
-        </li>
-        <li className={chosenLetter ? "done" : step === 2 ? "active" : "locked"}>
-          <b>{chosenLetter ? "✓" : "2"}</b>
-          <span>
-            Өөрийн сонголтоор
-            <strong>{chosenLetter ? chosenLetter.name : "Хүссэн хүндээ"}</strong>
-          </span>
-          <em>
-            {chosenLetter ? "Илгээсэн · 50" : step === 2 ? "Заавал биш" : "1-р захианы дараа"}
-          </em>
-        </li>
-      </ol>
-      <div className="letter-layout">
-        <section className="stationery">
-          <div className="paper-top">
-            <span>
-              {step === 1
-            ? "1-р захиа · Системээс оноосон хүн"
-            : chosenLetter
-                ? "Нэмэлт захиа · оноогүй"
-                : "2-р захиа · Өөрийн сонголтоор (заавал биш)"}
-            </span>
-            <span>{state.scores.letters} / 100 оноо</span>
-          </div>
-          {step === 1 ? (<div className="assigned-recipient">
-              <small>Хүлээн авагч</small>
-              {state.partner ? (<strong>{nameOf(state.partner)}</strong>) : (<p>Танд хүн оноогдоогүй байна. Зохион байгуулагчид хандана уу.</p>)}
-            </div>) : (<label>
-              Хүлээн авагч
-              <select value={recipient} disabled={busy || !taskOpen(state, "letters")} onChange={(e) => {
-                dirty.current = true;
-                setRecipient(e.target.value);
-            }}>
-                <option value="">Хүлээн авагч сонгох</option>
-                {state.employees
-                .filter((p) => p.id !== state.me.id && !state.sent.some((l) => l.recipient === p.id))
-                .map((p) => (<option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>))}
-              </select>
-            </label>)}
-          <label>
-            Таны сайхан үг
-            <textarea value={message} minLength={10} maxLength={2000} disabled={!taskOpen(state, "letters") || busy} onChange={(e) => {
-            dirty.current = true;
-            setMessage(e.target.value);
-        }} placeholder="Талархлаа эсвэл шинэ оны ерөөлөө бичээрэй…"/>
-          </label>
-          <div className="paper-actions">
-            <span>{saved}</span>
-            <span>{message.length} / 2000</span>
-          </div>
-          <ErrorNote message={error}/>
-          <button className="seal-button" disabled={busy || !recipient || message.trim().length < 10 || !taskOpen(state, "letters")} onClick={() => void run(async () => {
-            if (saving.current)
-                throw new Error("Ноорог хадгалахыг түр хүлээнэ үү.");
-            dirty.current = false;
-            draftVersion.current++;
-            try {
-                await api("/letters", "POST", { recipient, message });
-            } catch (e) {
-                dirty.current = true;
-                setDraftRetry(v => v + 1);
-                throw e;
-            }
-            setMessage("");
-            setRecipient("");
-            setSaved("");
-            await refresh();
-        })}>
-            <i aria-hidden="true">Д</i>
-            <span>Захиагаа битүүмжлэх</span>
-          </button>
-        </section>
-        <aside className="letters-side">
-          <section className="panel letter-progress">
-            <h3>Миний захианууд · {state.sent.length}</h3>
-            {state.sent.map((l) => (<div className="letter-row" key={l.id}>
-                <span className="sealed-mail">✉</span>
-                <span>
-                  {l.name}
-                  <small>Битүүмжилсэн</small>
-                </span>
-              </div>))}
-            {!state.sent.length && <p>Бичсэн захиа хараахан алга.</p>}
-            <p className="privacy">
-              Зохион байгуулагч нээх хүртэл захиа нууц. Зөвхөн хүлээн авагч нь уншина.
-            </p>
-          </section>
-          <section className="panel letter-progress">
-            <h3>Танд ирсэн захиа · {state.inbox.length}</h3>
-            {!state.inbox.length && <p>Ирсэн захиа хараахан алга.</p>}
-            {state.inbox.map((l, i) => (<button className="secondary wide" key={l.id} disabled={!state.released || busy} onClick={() => void run(async () => {
-                setOpened({
-                    id: l.id,
-                    ...(await api<{
-                        message: string;
-                    }>(`/letters/${l.id}`)),
-                });
-            })}>
-                ✉ Захиа {i + 1} · {state.released ? "Унших" : "Зохион байгуулагч нээхийг хүлээнэ"}
-              </button>))}
-            {opened && state.released && (<article className="opened-letter">
-                <h3>{state.me.name},</h3>
-                <p>{opened.message}</p>
-                <em>— Нууц хамтрагчаас</em>
-                <button className="text-button" onClick={() => setOpened(null)}>
-                  Хаах
-                </button>
-              </article>)}
-          </section>
-        </aside>
-      </div>
-    </main>);
-}
 function Leaderboard({ state }: {
     state: AppState;
 }) {
@@ -602,16 +414,16 @@ function Leaderboard({ state }: {
     if (!state.released)
         return (<Empty>
         <h2>Онооны самбарыг зохион байгуулагч нээнэ.</h2>
-        <p>Таны одоогийн оноо: {total(state.scores)} / 400</p>
+        <p>Таны одоогийн оноо: {total(state.scores)} / 300</p>
       </Empty>);
     return (<main className="page-shell">
-      <Header eyebrow="Нууц тайлагдлаа" title="Хамтдаа бүтээсэн догдлол" intro="Нийт 400 онооноос · Ижил оноотой ажилтнууд ижил байр эзэлнэ."/>
+      <Header eyebrow="Нууц тайлагдлаа" title="Хамтдаа бүтээсэн догдлол" intro="Нийт 300 онооноос · Ижил оноотой ажилтнууд ижил байр эзэлнэ."/>
       <ErrorNote message={error}/>
       <div className="table-scroll">
         <table>
           <thead>
             <tr>
-              {["Байр", "Ажилтан", "Энэ хэн бэ?", "Бэлэг", "Захиа", "Сорил", "Нийт"].map((s) => (<th key={s}>{s}</th>))}
+              {["Байр", "Ажилтан", "Энэ хэн бэ?", "Бэлэг", "Сорил", "Нийт"].map((s) => (<th key={s}>{s}</th>))}
             </tr>
           </thead>
           <tbody>
@@ -620,10 +432,9 @@ function Leaderboard({ state }: {
                 <td>{r.name}</td>
                 <td>{r.mystery}</td>
                 <td>{r.gift}</td>
-                <td>{r.letters}</td>
                 <td>{r.quiz}</td>
                 <td>
-                  <b>{r.total} / 400</b>
+                  <b>{r.total} / 300</b>
                 </td>
               </tr>))}
           </tbody>
@@ -688,11 +499,6 @@ function Admin({ refreshApp, openQuiz, }: {
                 return;
             if (editing.type === "employee")
                 await api("/admin/employees", "POST", f);
-            if (editing.type === "facts")
-                await api("/admin/employees/" + chosen, "PUT", {
-                    ...f,
-                    facts: [f.fact0, f.fact1, f.fact2],
-                });
             if (editing.type === "password") {
                 await api("/admin/employees/" + chosen + "/password", "POST", f);
                 setNotice("Нууц үг шинэчлэгдлээ. Ажилтанд хувиар дамжуулна уу.");
@@ -723,7 +529,7 @@ function Admin({ refreshApp, openQuiz, }: {
               {editing.type === "employee"
                 ? "Ажилтан нэмэх"
                 : editing.type === "facts"
-                    ? "Нэр, хэлтэс, 3 баримт"
+                    ? "Нэр, 2 баримт, бага насны зураг"
                     : editing.type === "password"
                         ? "Нууц үг шинэчлэх"
                         : editing.type === "gift"
@@ -737,15 +543,15 @@ function Admin({ refreshApp, openQuiz, }: {
           {editing.type === 'question' ? <QuizQuestionEditor key={chosen || 'new-question'} question={question} busy={busy} onSave={async values => {
               await api('/admin/questions' + (chosen ? '/' + chosen : ''), chosen ? 'PUT' : 'POST', values);
               setEditing(null); await reload();
+          }}/> : editing.type === 'facts' && employee ? <EmployeeFactsEditor key={employee.id} employee={employee} onSave={async values => {
+              await api('/admin/employees/' + employee.id, 'PUT', values);
+              setEditing(null); await reload();
           }}/> : <form key={editing.type + chosen} className="question-form" onSubmit={formSave}>
             {editing.type === "employee" && (<>
+                <label>Салбар<select name="branch" required defaultValue="">{branchOptions}</select></label>
                 <label>
                   Нэр
                   <input name="name" required minLength={2} maxLength={100}/>
-                </label>
-                <label>
-                  Хэлтэс
-                  <input name="department" maxLength={100}/>
                 </label>
                 <label>
                   Нэвтрэх нэр
@@ -756,25 +562,12 @@ function Admin({ refreshApp, openQuiz, }: {
                   <input name="password" type="password" minLength={10} maxLength={128} autoComplete="new-password" required/>
                 </label>
               </>)}
-            {editing.type === "facts" && (<>
-                <label>
-                  Нэр
-                  <input name="name" defaultValue={employee?.name} required minLength={2} maxLength={100}/>
-                </label>
-                <label>
-                  Хэлтэс
-                  <input name="department" defaultValue={employee?.department} maxLength={100}/>
-                </label>
-                {[0, 1, 2].map((i) => (<label key={i}>
-                    Баримт {i + 1}
-                    <textarea name={"fact" + i} defaultValue={employee?.facts[i] || ""} required minLength={5} maxLength={300}/>
-                  </label>))}
-              </>)}
             {editing.type === "password" && (<label>
                 Шинэ нууц үг
                 <input name="password" type="password" autoComplete="new-password" required minLength={10} maxLength={128}/>
               </label>)}
             {editing.type === "gift" && (<>
+                <label>Салбар<select name="branch" required defaultValue={gift?.branch || ''}>{branchOptions}</select></label>
                 <label>
                   Бэлгийн дугаар / нэр
                   <input name="label" defaultValue={gift?.label} required maxLength={100}/>
@@ -800,9 +593,9 @@ function Admin({ refreshApp, openQuiz, }: {
               <strong>{people.length}</strong>
             </div>
             <div className="stat">
-              <small>3 баримт бүрэн</small>
+              <small>Баримт, зураг бүрэн</small>
               <strong>
-                {people.filter((p) => p.facts.length === 3).length} / {people.length}
+                {people.filter((p) => p.facts.length === 2 && p.photo).length} / {people.length}
               </strong>
             </div>
             <div className="stat">
@@ -815,15 +608,19 @@ function Admin({ refreshApp, openQuiz, }: {
             </div>
           </div>
           <section className="panel admin-card">
+            <h2>Салбарын бэлгийн бүрдэл</h2>
+            {['ub', 'uvurkhangai'].map(branch => <p key={branch}>{branchLabel(branch)}: {people.filter(p => p.branch === branch).length} ажилтан · {data.gifts.filter(g => g.branch === branch).length} бэлэг</p>)}
+            <p>Салбар сонгоогүй: {people.filter(p => !p.branch).length} ажилтан · {data.gifts.filter(g => !g.branch).length} бэлэг</p>
+          </section>
+          <section className="panel admin-card">
             <h2>Тоглоомоо бэлдэх</h2>
             <p>
-              Доод тал нь 7 ажилтан, хүн бүрийн 3 баримт, ажилтны тоогоор бэлэг оруулна.
-              Бэлтгэсний дараа хүн бүрт өөрөөс нь бусад 5 хүний асуулт болон эхний захианы хүлээн
-              авагч оноогдоно.
+              Доод тал нь 7 ажилтан, хүн бүрийн 2 баримт, бага насны зураг, ажилтны тоогоор бэлэг оруулна.
+              Бэлтгэсний дараа хүн бүрт өөрөөс нь бусад 5 хүнийг таах асуулт оноогдоно.
             </p>
             <p>Бэлтгэсний дараа оролцогч, баримтыг өөрчлөхгүй.</p>
             <button className="primary" disabled={busy || data.settings.prepared} onClick={() => void run(async () => {
-                if (!confirm("Ажилтнууд, гурван баримт болон бэлгүүд бэлэн үү? Бэлтгэсний дараа оролцогч нэмэх боломжгүй болно."))
+                if (!confirm("Ажилтнууд, хоёр баримт, бага насны зураг болон бэлгүүд бэлэн үү? Бэлтгэсний дараа оролцогч нэмэх боломжгүй болно."))
                     return;
                 await api("/admin/prepare", "POST", {});
                 await reload();
@@ -834,7 +631,7 @@ function Admin({ refreshApp, openQuiz, }: {
                 if (!confirm('Оролцогчид үйлдэл хийгээгүй үед л оноолтыг цуцална. Бүх таск хаагдаж, оролцогч болон баримтыг дахин засах боломжтой болно. Үргэлжлүүлэх үү?')) return;
                 await api('/admin/unprepare', 'POST', {}); await reload(); setNotice('Оноолт цуцлагдлаа. Бүртгэл, контент хадгалагдсан.');
             })}>Оноолтыг цуцалж засварлах</button>
-            <p>Хариулт, захиа, ноорог, бэлгийн оноолт эсвэл сорилын оролцоо үүссэн бол оноолтыг цуцлахгүй.</p>
+            <p>Хариулт, бэлгийн оноолт эсвэл сорилын оролцоо үүссэн бол оноолтыг цуцлахгүй.</p>
           </section>
           <section className="panel admin-card">
             <h2>Зураг баталгаажуулах</h2>
@@ -850,7 +647,7 @@ function Admin({ refreshApp, openQuiz, }: {
             </button>
           </div>
           <h3>Ажилтнуудыг CSV-ээр бөөнөөр нэмэх</h3>
-          <p>Нийт 100 хүртэл ажилтан. Өмнө бүртгэгдсэн имэйлийг алгасана. Баримтуудыг CSV-д эсвэл дараа нь оруулж болно.</p>
+          <p>Нийт 100 хүртэл ажилтан. Өмнө бүртгэгдсэн имэйлийг алгасана. Баримтуудыг CSV-д эсвэл дараа нь оруулж болно. CSV-ийн branch багана: ub = УБ, uvurkhangai = Өвөрхангай. Бага насны зургийг «Баримт / Зураг» хэсгээр оруулна.</p>
           <label>CSV файл
             <input type="file" accept=".csv,text/csv" disabled={busy || registrationLocked} onChange={e => {
                 const file = e.target.files?.[0];
@@ -861,7 +658,7 @@ function Admin({ refreshApp, openQuiz, }: {
             }}/>
           </label>
           <label>CSV мэдээлэл
-            <textarea rows={6} value={importCsv} onChange={e => setImportCsv(e.target.value)} disabled={busy || registrationLocked} placeholder={'name,email,department,fact1,fact2,fact3\nБат,bat@example.com,Санхүү,Баримт нэг,Баримт хоёр,Баримт гурав'}/>
+            <textarea rows={6} value={importCsv} onChange={e => setImportCsv(e.target.value)} disabled={busy || registrationLocked} placeholder={'name,email,branch,fact1,fact2\nБат,bat@example.com,ub,Баримт нэг,Баримт хоёр'}/>
           </label>
           <button className="primary" disabled={busy || registrationLocked || !importCsv.trim()} onClick={() => void run(async () => {
               const result = await api<{ count: number; credentials: string }>('/admin/employees/import', 'POST', { csv: importCsv });
@@ -880,17 +677,24 @@ function Admin({ refreshApp, openQuiz, }: {
             }}>CSV татах</button>
             <button className="secondary" onClick={() => setCredentials('')}>Мэдээллийг нуух</button>
           </section>}
+          <p>Бэлгийн эрлийг хаасан үед ажилтан бүрийн салбарыг сонгоно. Бэлэг оноогдсон бол салбарыг нь өөрчлөхгүй.</p>
           <div className="simple-list">
             {people.map((p) => (<div key={p.id}>
                 <span className="avatar">{p.name[0]}</span>
                 <span>
                   <strong>{p.name}</strong>
                   <small>
-                    {p.username} · {p.department} · {p.facts.length}/3 баримт
+                    {p.username} · {branchLabel(p.branch)} · {p.facts.length}/2 баримт · {p.photo ? "Зурагтай" : "Зураг оруулаагүй"}
                   </small>
                 </span>
+                <label className="employee-branch">Салбар
+                  <select aria-label={p.name + ' салбар'} value={p.branch} disabled={busy || data.access.some(a => a.task === 'hunt' && a.open)} onChange={e => {
+                      const selected = e.target.value;
+                      if (selected) void run(async () => { await api('/admin/employees/' + p.id + '/branch', 'PATCH', { branch: selected }); await reload(); });
+                  }}>{branchOptions}</select>
+                </label>
                 <button disabled={data.settings.prepared} onClick={() => setEditing({ type: "facts", id: p.id })}>
-                  Нэр / Баримт
+                  Баримт / Зураг
                 </button>
                 <button onClick={() => setEditing({ type: "password", id: p.id })}>Нууц үг</button>
                 <button disabled={busy || registrationLocked} onClick={() => void run(async () => {
@@ -907,11 +711,11 @@ function Admin({ refreshApp, openQuiz, }: {
               Бэлэг нэмэх
             </button>
           </div>
-          {!data.gifts.length && <p>Хүн бүрт нэг бэлэг, хоёр сэжүүр нэмнэ үү.</p>}
+          {!data.gifts.length && <p>Бэлэг бүрийн салбар, хоёр сэжүүрийг оруулна уу. Хүрд зөвхөн ажилтны өөрийн салбарын бэлгээс онооно.</p>}
           <div className="gift-admin">
             {data.gifts.map((g) => (<div key={g.id}>
                 <span>
-                  <strong>{g.label}</strong>
+                  <strong>{g.label} · {branchLabel(g.branch)}</strong>
                   <small>{g.clue}</small>
                   <small>{g.second_clue}</small>
                   <small>
@@ -1003,7 +807,7 @@ function Admin({ refreshApp, openQuiz, }: {
                   <button className={opened ? "secondary" : "primary"} disabled={busy} aria-pressed={opened} onClick={() => void run(async () => {
                         if (t.id === "leaderboard" &&
                             !opened &&
-                            !confirm("Захиа болон нийт онооны самбарыг одоо нээх үү?"))
+                            !confirm("Нийт онооны самбарыг одоо нээх үү?"))
                             return;
                         await api("/admin/tasks", "PUT", { task: t.id, open: !opened });
                         await reload();
@@ -1015,9 +819,8 @@ function Admin({ refreshApp, openQuiz, }: {
             })}
           </div>
           <p>
-            Хаахад оноо, илгээсэн мэдээлэл устахгүй. Өмнө нь уншсан захиаг буцаан нууцлах боломжгүй.
+            Хаахад оноо, илгээсэн мэдээлэл устахгүй.
           </p>
-          <p>Нууц захианы агуулга админд харагдахгүй.</p>
         </section>)}
       {tab === 'Тохиргоо' && <section className="panel admin-card">
         <h2>Баярын долоо хоногийн тохиргоо</h2>
@@ -1208,8 +1011,7 @@ export default function App() {
             old &&
             old.me.id === state.me.id &&
             (state.scores.gift > old.scores.gift ||
-                (!old.released && state.released) ||
-                (old.community < state.employees.length && state.community === state.employees.length))) {
+                (!old.released && state.released))) {
             setCelebrate(true);
             timer = setTimeout(() => setCelebrate(false), 1800);
         }
@@ -1241,8 +1043,6 @@ export default function App() {
         content = <Leaderboard state={state}/>;
     else if (page === "quiz")
         content = <QuizGame isAdmin={!!admin}/>;
-    else if (page === "letters")
-        content = <Letters state={state} refresh={refresh}/>;
     else if (!state.settings.prepared)
         content = <Empty>Зохион байгуулагч тоглоомыг бэлдэж байна.</Empty>;
     else if (page === "mystery")
@@ -1250,7 +1050,7 @@ export default function App() {
     else if (page === "hunt")
         content = <Hunt state={state} refresh={refresh}/>;
     else
-        content = <Letters state={state} refresh={refresh}/>;
+        content = <Empty>Энэ даалгавар байхгүй байна.</Empty>;
     return (<div className="app">
       <Snowfall />
       <Celebration active={celebrate}/>

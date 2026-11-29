@@ -49,7 +49,7 @@ export async function prepareImport(input, store, hashPassword) {
     const [rawHeaders, ...rows] = parseCsv(input.replace(/^\uFEFF/, ''));
     const headers = rawHeaders?.map(h => h.trim());
     if (!headers || !['name', 'email'].every(h => headers.includes(h)) || new Set(headers).size !== headers.length)
-        throw new AccountError('CSV толгой: name,email,department,fact1,fact2,fact3');
+        throw new AccountError('CSV толгой: name,email,branch,fact1,fact2');
     if (!rows.length || rows.length > MAX_EMPLOYEES) throw new AccountError('CSV-д 1–100 ажилтан оруулна уу.');
     assertRegistrationOpen(store, 0);
     const seen = new Set(), records = [];
@@ -61,11 +61,13 @@ export async function prepareImport(input, store, hashPassword) {
             throw new AccountError('Нэр / имэйл / хэлтсийн утга эсвэл урт буруу: ' + r.name);
         if (seen.has(username)) throw new AccountError('Давхардсан имэйл: ' + username);
         seen.add(username);
-        const facts = [r.fact1 || '', r.fact2 || '', r.fact3 || ''];
+        const branch = r.branch || '';
+        if (!['', 'ub', 'uvurkhangai'].includes(branch)) throw new AccountError('branch багана ub эсвэл uvurkhangai байна.');
+        const facts = [r.fact1 || '', r.fact2 || ''];
         if (facts.some(Boolean) && facts.some(f => f.length < 5 || f.length > 300))
-            throw new AccountError('Гурван баримтыг тус бүр 5–300 тэмдэгтээр бөглөнө үү.');
+            throw new AccountError('Хоёр баримтыг тус бүр 5–300 тэмдэгтээр бөглөнө үү.');
         if (store.one('SELECT id FROM users WHERE username=?', username)) continue;
-        records.push({ id: randomUUID(), username, name: r.name, department, password: randomBytes(12).toString('base64url'), facts: JSON.stringify(facts.some(Boolean) ? facts : []) });
+        records.push({ id: randomUUID(), username, name: r.name, department, branch, password: randomBytes(12).toString('base64url'), facts: JSON.stringify(facts.some(Boolean) ? facts : []) });
     }
     assertRegistrationOpen(store, records.length);
     for (const r of records) r.hash = await hashPassword(r.password);
@@ -77,7 +79,7 @@ export function insertImport(store, records, beforeInsert = () => {}) {
         if (records.some(r => store.one('SELECT id FROM users WHERE username=?', r.username)))
             throw new AccountError('Нэвтрэх нэр давхардсан. Жагсаалтаа шинэчлээд дахин импортлоно уу.', 409);
         beforeInsert();
-        for (const r of records) store.run("INSERT INTO users(id,username,name,department,role,password,facts) VALUES(?,?,?,?,'employee',?,?)", r.id, r.username, r.name, r.department, r.hash, r.facts);
+        for (const r of records) store.run("INSERT INTO users(id,username,name,department,branch,role,password,facts) VALUES(?,?,?,?,?,'employee',?,?)", r.id, r.username, r.name, r.department, r.branch, r.hash, r.facts);
     });
 }
 export function accessCsv(records) {

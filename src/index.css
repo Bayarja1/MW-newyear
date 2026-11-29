@@ -2114,11 +2114,22 @@ tr.me td:first-child {
 }
 .question-list > div {
   display: grid;
-  grid-template-columns: 30px 1fr auto auto 20px;
+  grid-template-columns: 30px minmax(0, 1fr) auto auto auto;
   gap: 8px;
   align-items: center;
   border-top: 1px solid var(--line);
   padding: 12px 5px;
+}
+.question-list > div > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.question-list button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  min-width: 0;
 }
 .question-list > div > b {
   width: 25px;
@@ -2621,9 +2632,19 @@ footer > span {
     grid-template-columns: 1fr;
   }
   .question-list > div {
-    grid-template-columns: 25px 1fr auto;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
-  .question-list button:first-of-type,
+  .question-list > div > b {
+    align-self: start;
+  }
+  .question-list > div > span {
+    grid-column: 2 / -1;
+  }
+  .question-list button {
+    grid-column: span 2;
+    width: 100%;
+    min-height: 40px;
+  }
   .question-list i {
     display: none;
   }
