@@ -5,7 +5,8 @@ export class AccountError extends Error {
 }
 export const MAX_EMPLOYEES = 100;
 export function assertRegistrationOpen(store, additional = 1) {
-    if (store.one('SELECT prepared FROM settings WHERE id=1').prepared)
+    const readiness = store.one('SELECT mystery_prepared,hunt_prepared FROM settings WHERE id=1');
+    if (readiness.mystery_prepared || readiness.hunt_prepared)
         throw new AccountError('Тоглоом бэлтгэсний дараа ажилтан нэмж болохгүй.', 409);
     if (store.one('SELECT COUNT(*) n FROM partners').n)
         throw new AccountError('Захианы оноолт үүссэн тул ажилтан нэмж болохгүй.', 409);

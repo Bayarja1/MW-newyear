@@ -111,6 +111,9 @@ export function openDatabase(directory) {
     if (db.prepare('PRAGMA user_version').get().user_version < 8) {
         db.exec("BEGIN IMMEDIATE; UPDATE task_controls SET opened=0 WHERE task='letters'; PRAGMA user_version=8; COMMIT;");
     }
+    if (db.prepare('PRAGMA user_version').get().user_version < 9) {
+        db.exec("BEGIN IMMEDIATE; ALTER TABLE settings ADD COLUMN mystery_prepared INTEGER NOT NULL DEFAULT 0; ALTER TABLE settings ADD COLUMN hunt_prepared INTEGER NOT NULL DEFAULT 0; UPDATE settings SET mystery_prepared=prepared,hunt_prepared=prepared; PRAGMA user_version=9; COMMIT;");
+    }
     const one = (sql, ...params) => db.prepare(sql).get(...params);
     const all = (sql, ...params) => db.prepare(sql).all(...params);
     const run = (sql, ...params) => db.prepare(sql).run(...params);

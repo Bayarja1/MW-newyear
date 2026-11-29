@@ -613,25 +613,30 @@ function Admin({ refreshApp, openQuiz, }: {
             <p>Салбар сонгоогүй: {people.filter(p => !p.branch).length} ажилтан · {data.gifts.filter(g => !g.branch).length} бэлэг</p>
           </section>
           <section className="panel admin-card">
-            <h2>Тоглоомоо бэлдэх</h2>
-            <p>
-              Доод тал нь 7 ажилтан, хүн бүрийн 2 баримт, бага насны зураг, ажилтны тоогоор бэлэг оруулна.
-              Бэлтгэсний дараа хүн бүрт өөрөөс нь бусад 5 хүнийг таах асуулт оноогдоно.
-            </p>
-            <p>Бэлтгэсний дараа оролцогч, баримтыг өөрчлөхгүй.</p>
-            <button className="primary" disabled={busy || data.settings.prepared} onClick={() => void run(async () => {
-                if (!confirm("Ажилтнууд, хоёр баримт, бага насны зураг болон бэлгүүд бэлэн үү? Бэлтгэсний дараа оролцогч нэмэх боломжгүй болно."))
-                    return;
-                await api("/admin/prepare", "POST", {});
-                await reload();
-            })}>
-              {data.settings.prepared ? "Тоглоом бэлтгэгдсэн" : "Оноолтыг үүсгэж бэлдэх"}
-            </button>
-            <button className="secondary" disabled={busy || !registrationLocked} onClick={() => void run(async () => {
-                if (!confirm('Оролцогчид үйлдэл хийгээгүй үед л оноолтыг цуцална. Бүх таск хаагдаж, оролцогч болон баримтыг дахин засах боломжтой болно. Үргэлжлүүлэх үү?')) return;
-                await api('/admin/unprepare', 'POST', {}); await reload(); setNotice('Оноолт цуцлагдлаа. Бүртгэл, контент хадгалагдсан.');
-            })}>Оноолтыг цуцалж засварлах</button>
-            <p>Хариулт, бэлгийн оноолт эсвэл сорилын оролцоо үүссэн бол оноолтыг цуцлахгүй.</p>
+            <h2>“Энэ хэн бэ?” бэлтгэх</h2>
+            <p>Ажилтан бүрийн 2 баримт, бага насны зураг шаардлагатай. Бэлтгэхэд хүн бүрт бусад 5 ажилтныг таах асуулт тусад нь онооно. Бэлгийн эрэл, сорилд нөлөөлөхгүй.</p>
+            <p>{data.settings.mysteryPrepared ? 'Бэлтгэгдсэн · ажилтан, баримт, зураг түгжигдсэн.' : 'Бэлтгэхэд бэлэн эсэх: ' + people.length + ' ажилтан · баримт, зургийг доороос шалгана уу.'}</p>
+            <button className="primary" disabled={busy || !!data.settings.mysteryPrepared} onClick={() => void run(async () => {
+                if (!confirm('“Энэ хэн бэ?” тоглоомын асуултын оноолтыг үүсгэх үү?')) return;
+                await api('/admin/prepare/mystery', 'POST', {}); await reload();
+            })}>{data.settings.mysteryPrepared ? 'Бэлтгэгдсэн' : 'Энэ тоглоомыг бэлтгэх'}</button>
+            <button className="secondary" disabled={busy || !data.settings.mysteryPrepared} onClick={() => void run(async () => {
+                if (!confirm('“Энэ хэн бэ?”-ийн бэлтгэлийг цуцалж, баримт болон зургийг засах уу? Хариулт өгсөн бол цуцлах боломжгүй.')) return;
+                await api('/admin/unprepare/mystery', 'POST', {}); await reload();
+            })}>Бэлтгэлийг цуцлах</button>
+          </section>
+          <section className="panel admin-card">
+            <h2>“Бэлгийн эрэл” бэлтгэх</h2>
+            <p>УБ, Өвөрхангай салбарын ажилтан болон бэлгийг тус тусад нь шалгана. Салбар бүрийн ажилтан бүрт дор хаяж нэг бэлэг байх шаардлагатай. Бусад тоглоомын тохиргоо хэвээр үлдэнэ.</p>
+            <p>{data.settings.huntPrepared ? 'Бэлтгэгдсэн · салбар, бэлгийн тохиргоо түгжигдсэн.' : 'Салбарын бэлгийн бүрдэл хэсэгт ажилтан, бэлгийн тоог шалгана уу.'}</p>
+            <button className="primary" disabled={busy || !!data.settings.huntPrepared} onClick={() => void run(async () => {
+                if (!confirm('Салбар тус бүрийн бэлгийн бүрдлийг шалгаад “Бэлгийн эрэл”-ийг бэлтгэх үү?')) return;
+                await api('/admin/prepare/hunt', 'POST', {}); await reload();
+            })}>{data.settings.huntPrepared ? 'Бэлтгэгдсэн' : 'Энэ тоглоомыг бэлтгэх'}</button>
+            <button className="secondary" disabled={busy || !data.settings.huntPrepared} onClick={() => void run(async () => {
+                if (!confirm('“Бэлгийн эрэл”-ийн бэлтгэлийг цуцалж, салбар болон бэлгийг засах уу? Бэлэг оноогдсон бол цуцлах боломжгүй.')) return;
+                await api('/admin/unprepare/hunt', 'POST', {}); await reload();
+            })}>Бэлтгэлийг цуцлах</button>
           </section>
           <section className="panel admin-card">
             <h2>Зураг баталгаажуулах</h2>
@@ -688,12 +693,12 @@ function Admin({ refreshApp, openQuiz, }: {
                   </small>
                 </span>
                 <label className="employee-branch">Салбар
-                  <select aria-label={p.name + ' салбар'} value={p.branch} disabled={busy || data.access.some(a => a.task === 'hunt' && a.open)} onChange={e => {
+                  <select aria-label={p.name + ' салбар'} value={p.branch} disabled={busy || !!data.settings.huntPrepared || data.access.some(a => a.task === 'hunt' && a.open)} onChange={e => {
                       const selected = e.target.value;
                       if (selected) void run(async () => { await api('/admin/employees/' + p.id + '/branch', 'PATCH', { branch: selected }); await reload(); });
                   }}>{branchOptions}</select>
                 </label>
-                <button disabled={data.settings.prepared} onClick={() => setEditing({ type: "facts", id: p.id })}>
+                <button disabled={!!data.settings.mysteryPrepared} onClick={() => setEditing({ type: "facts", id: p.id })}>
                   Баримт / Зураг
                 </button>
                 <button onClick={() => setEditing({ type: "password", id: p.id })}>Нууц үг</button>
@@ -707,7 +712,7 @@ function Admin({ refreshApp, openQuiz, }: {
       {tab === "Бэлгүүд" && (<section className="panel admin-card">
           <div className="card-title">
             <h2>Бэлэг · {data.gifts.length}</h2>
-            <button className="primary" onClick={() => setEditing({ type: "gift" })}>
+            <button className="primary" disabled={!!data.settings.huntPrepared} onClick={() => setEditing({ type: "gift" })}>
               Бэлэг нэмэх
             </button>
           </div>
@@ -722,10 +727,10 @@ function Admin({ refreshApp, openQuiz, }: {
                     {g.assigned ? "Оноогдсон" : "Сул"} · {g.status}
                   </small>
                 </span>
-                <button disabled={!!g.assigned} onClick={() => setEditing({ type: "gift", id: g.id })}>
+                <button disabled={!!g.assigned || !!data.settings.huntPrepared} onClick={() => setEditing({ type: "gift", id: g.id })}>
                   Засах
                 </button>
-                <button disabled={busy || !!g.assigned || (data.settings.prepared && data.gifts.length <= people.length)} onClick={() => void run(async () => {
+                <button disabled={busy || !!g.assigned || !!data.settings.huntPrepared} onClick={() => void run(async () => {
                     if (!confirm(g.label + ' бэлгийг устгах уу?')) return;
                     await api('/admin/gifts/' + g.id, 'DELETE'); await reload();
                 })}>Устгах</button>
@@ -1043,7 +1048,9 @@ export default function App() {
         content = <Leaderboard state={state}/>;
     else if (page === "quiz")
         content = <QuizGame isAdmin={!!admin}/>;
-    else if (!state.settings.prepared)
+    else if (page === "mystery" && !state.settings.mysteryPrepared)
+        content = <Empty>Зохион байгуулагч “Энэ хэн бэ?” тоглоомыг бэлдэж байна.</Empty>;
+    else if (page === "hunt" && !state.settings.huntPrepared)
         content = <Empty>Зохион байгуулагч тоглоомыг бэлдэж байна.</Empty>;
     else if (page === "mystery")
         content = <Mystery state={state} refresh={refresh}/>;

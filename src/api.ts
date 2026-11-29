@@ -68,6 +68,8 @@ export type Settings = {
     opening_time: string;
     friday_time: string;
     prepared: boolean;
+    mysteryPrepared?: boolean;
+    huntPrepared?: boolean;
     released?: boolean;
 };
 export type AppState = {

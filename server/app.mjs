@@ -108,7 +108,8 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
     function gate(kind) {
         if (!isOpen(kind))
             fail(403, "Энэ таскийг зохион байгуулагч хаасан байна.");
-        if (!settings().prepared)
+        const c = settings();
+        if (kind === 'mystery' && !c.mystery_prepared || kind === 'hunt' && !c.hunt_prepared)
             fail(409, "Зохион байгуулагч тоглоомыг бэлдээгүй байна.");
     }
     const quizEngine = createQuiz(store, now, isOpen, gate);
@@ -148,7 +149,9 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                 start_date: c.start_date,
                 opening_time: c.opening_time,
                 friday_time: c.friday_time,
-                prepared: !!c.prepared,
+                prepared: !!c.mystery_prepared,
+                mysteryPrepared: !!c.mystery_prepared,
+                huntPrepared: !!c.hunt_prepared,
             },
             stage: dateStage(c, now()),
             access: taskAccess(),
@@ -370,7 +373,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                     if (method === "GET" && path === "/api/admin/data") {
                         return reply(res, {
                             settings: settings(),
-                            registrationLocked: !!settings().prepared,
+                            registrationLocked: !!settings().mystery_prepared || !!settings().hunt_prepared,
                             access: taskAccess(),
                             employees: all("SELECT id,username,name,department,branch,role,active,facts,childhood_photo IS NOT NULL AS hasPhoto FROM users ORDER BY name").map((u) => ({ ...u, facts: JSON.parse(u.facts).slice(0, 2), photo: u.hasPhoto ? `/api/admin/employees/${u.id}/photo` : null })),
                             gifts: all("SELECT id,label,clue,second_clue,branch,assigned,status,note,photo IS NOT NULL AS hasPhoto FROM gifts ORDER BY label"),
@@ -415,7 +418,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         const person = one("SELECT id,branch FROM users WHERE id=? AND role='employee'", employeeBranch[1]);
                         if (!person) fail(404, 'Ажилтан байхгүй.');
                         if (selected !== person.branch) {
-                            if (isOpen('hunt')) fail(409, 'Бэлгийн эрлийг хаасны дараа салбарыг өөрчилнө үү.');
+                            if (settings().hunt_prepared || isOpen('hunt')) fail(409, 'Бэлгийн эрлийн бэлтгэлийг цуцалсны дараа салбарыг өөрчилнө үү.');
                             const gift = one('SELECT branch FROM gifts WHERE assigned=?', person.id);
                             if (gift && gift.branch !== selected) fail(409, 'Бэлэг оноогдсон ажилтны салбарыг өөрчлөхгүй.');
                             run('UPDATE users SET branch=? WHERE id=?', selected, person.id);
@@ -440,7 +443,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         const name = str(b.name, 2, 100);
                         if (!Array.isArray(b.facts) || b.facts.length !== 2) fail(400, "Хоёр баримт оруулна уу.");
                         const safeFacts = b.facts.map(f => str(f, 5, 300));
-                        if (settings().prepared) fail(409, "Тоглоом бэлтгэсэн тул баримт, зураг өөрчлөхгүй.");
+                        if (settings().mystery_prepared) fail(409, "‘Энэ хэн бэ?’ бэлтгэсэн тул баримт, зураг өөрчлөхгүй.");
                         if (b.imageData !== undefined && b.removeImage) fail(400, 'Зураг нэмэх, устгахыг зэрэг хийхгүй.');
                         let image;
                         if (b.imageData !== undefined) {
@@ -449,7 +452,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                             if (bytes.length > 5 * 1024 * 1024) fail(413, 'Зураг 5 MB-аас бага байх ёстой.');
                             try { image = await normalizePhoto(bytes); } catch { fail(415, 'Бүрэн, зөв JPG, PNG эсвэл WebP зураг оруулна уу.'); }
                         }
-                        if (settings().prepared) fail(409, "Тоглоом бэлтгэсэн тул баримт, зураг өөрчлөхгүй.");
+                        if (settings().mystery_prepared) fail(409, "‘Энэ хэн бэ?’ бэлтгэсэн тул баримт, зураг өөрчлөхгүй.");
                         transaction(() => {
                             run('UPDATE users SET name=?,facts=? WHERE id=?', name, JSON.stringify(safeFacts), target.id);
                             if (image !== undefined || b.removeImage === true) run('UPDATE users SET childhood_photo=? WHERE id=?', image ?? null, target.id);
@@ -466,35 +469,40 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         run("DELETE FROM sessions WHERE user_id=?", reset[1]);
                         return reply(res, { ok: true });
                     }
-                    if (path === "/api/admin/prepare" && method === "POST") {
+                    if ((path === "/api/admin/prepare" || path === "/api/admin/prepare/mystery") && method === "POST") {
                         transaction(() => {
-                            if (settings().prepared)
-                                fail(409, "Тоглоом аль хэдийн бэлэн.");
+                            if (settings().mystery_prepared) fail(409, "‘Энэ хэн бэ?’ аль хэдийн бэлэн.");
                             const people = all("SELECT id,facts,childhood_photo IS NOT NULL AS hasPhoto FROM users WHERE active=1 AND role='employee'");
                             if (people.length < 7)
                                 fail(400, "Тоглоом бэлдэхэд дор хаяж 7 ажилтан шаардлагатай.");
                             if (people.some((p) => JSON.parse(p.facts).slice(0, 2).filter(f => typeof f === 'string' && f.trim().length >= 5 && f.trim().length <= 300).length !== 2))
                                 fail(400, "Ажилтан бүрийн хоёр баримтыг бөглөнө үү.");
                             if (people.some(p => !p.hasPhoto)) fail(400, 'Ажилтан бүрийн бага насны зургийг оруулна уу.');
-                            if (one("SELECT COUNT(*) AS n FROM gifts").n < people.length)
-                                fail(400, "Ажилтны тоогоор бэлгээ нэмнэ үү.");
-                            giftReadiness();
                             people.forEach((player, i) => shuffle(Array.from({ length: people.length - 1 }, (_, j) => j + 1)).slice(0, 5).forEach((offset, position) => run("INSERT INTO mystery(id,player,target,position) VALUES(?,?,?,?)", randomUUID(), player.id, people[(i + offset) % people.length].id, position)));
-                            run("UPDATE settings SET prepared=1 WHERE id=1");
+                            run("UPDATE settings SET mystery_prepared=1 WHERE id=1");
                         });
                         return reply(res, { ok: true });
                     }
-                    if (path === '/api/admin/unprepare' && method === 'POST') {
+                    if (path === '/api/admin/prepare/hunt' && method === 'POST') {
                         transaction(() => {
-                            const activity = one('SELECT COUNT(*) n FROM mystery WHERE chosen IS NOT NULL').n
-                                + one('SELECT COUNT(*) n FROM gifts WHERE assigned IS NOT NULL').n
-                                + one('SELECT COUNT(*) n FROM quiz_players').n + one('SELECT COUNT(*) n FROM quiz_answers').n
-                                + one('SELECT COUNT(*) n FROM quiz_rounds').n;
-                            if (activity || one('SELECT stage FROM quiz WHERE id=1').stage !== 'lobby')
-                                fail(409, 'Оролцогчид үйлдэл хийсэн тул оноолтыг цуцлахгүй.');
-                            run('DELETE FROM mystery');
-                            run('UPDATE settings SET prepared=0 WHERE id=1');
-                            run("UPDATE task_controls SET opened=0 WHERE task<>'letters'");
+                            if (settings().hunt_prepared) fail(409, '‘Бэлгийн эрэл’ аль хэдийн бэлэн.');
+                            giftReadiness();
+                            run('UPDATE settings SET hunt_prepared=1 WHERE id=1');
+                        });
+                        return reply(res, { ok: true });
+                    }
+                    if ((path === '/api/admin/unprepare/mystery' || path === '/api/admin/unprepare/hunt') && method === 'POST') {
+                        transaction(() => {
+                            const task = path.endsWith('/mystery') ? 'mystery' : 'hunt';
+                            if (task === 'mystery') {
+                                if (one('SELECT COUNT(*) n FROM mystery WHERE chosen IS NOT NULL').n) fail(409, 'Хариулт өгсөн тул “Энэ хэн бэ?” тоглоомын бэлтгэлийг цуцлахгүй.');
+                                run('DELETE FROM mystery');
+                                run('UPDATE settings SET mystery_prepared=0 WHERE id=1');
+                            } else {
+                                if (one('SELECT COUNT(*) n FROM gifts WHERE assigned IS NOT NULL').n) fail(409, 'Бэлэг оноогдсон тул “Бэлгийн эрэл” тоглоомын бэлтгэлийг цуцлахгүй.');
+                                run('UPDATE settings SET hunt_prepared=0 WHERE id=1');
+                            }
+                            run('UPDATE task_controls SET opened=0 WHERE task=?', task);
                         });
                         return reply(res, { ok: true });
                     }
@@ -510,7 +518,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         for (const t of [b.opening_time, b.friday_time])
                             if (typeof t !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t))
                                 fail(400, "Цагийн утга буруу.");
-                        if (settings().prepared &&
+                        if (settings().mystery_prepared &&
                             one("SELECT COUNT(*) AS n FROM mystery WHERE chosen IS NOT NULL").n > 0 &&
                             date !== settings().start_date)
                             fail(409, "Хариулт ирсэн тул долоо хоногийг өөрчлөхгүй.");
@@ -522,11 +530,15 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         if (!["mystery", "hunt", "quiz", "leaderboard"].includes(b.task) ||
                             typeof b.open !== "boolean")
                             fail(400, "Таск эсвэл төлөв буруу.");
+                        if (b.open && b.task === 'mystery' && !settings().mystery_prepared) fail(409, '“Энэ хэн бэ?” тоглоомыг эхлээд бэлтгэнэ үү.');
+                        if (b.open && b.task === 'hunt' && !settings().hunt_prepared) fail(409, '“Бэлгийн эрэл” тоглоомыг эхлээд бэлтгэнэ үү.');
+                        if (b.open && b.task === 'quiz' && !one('SELECT id FROM questions LIMIT 1')) fail(409, 'Сорилыг нээхээс өмнө асуулт оруулна уу.');
                         if (b.task === "hunt" && b.open) giftReadiness();
                         run("UPDATE task_controls SET opened=? WHERE task=?", Number(b.open), b.task);
                         return reply(res, { access: taskAccess() });
                     }
                     if (path === "/api/admin/gifts" && method === "POST") {
+                        if (settings().hunt_prepared) fail(409, 'Бэлгийн эрлийн бэлтгэлийг цуцалсны дараа бэлэг нэмнэ үү.');
                         const b = await jsonBody(req);
                         if (one("SELECT COUNT(*) AS n FROM gifts").n >= 100)
                             fail(400, "100 бэлэг бүртгэгдсэн байна.");
@@ -535,15 +547,17 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                     }
                     const gp = path.match(/^\/api\/admin\/gifts\/([^/]+)$/);
                     if (gp && method === 'DELETE') {
+                        if (settings().hunt_prepared) fail(409, 'Бэлгийн эрлийн бэлтгэлийг цуцалсны дараа бэлэг устгана уу.');
                         const g = one('SELECT assigned,branch FROM gifts WHERE id=?', gp[1]);
                         if (!g) fail(404, 'Бэлэг байхгүй.');
                         if (g.assigned) fail(409, 'Оноогдсон бэлгийг устгахгүй.');
-                        if (settings().prepared && one('SELECT COUNT(*) n FROM gifts').n <= employees().length)
+                        if (settings().hunt_prepared && one('SELECT COUNT(*) n FROM gifts').n <= employees().length)
                             fail(409, 'Ажилтан бүрт нэг бэлэг үлдээх шаардлагатай.');
-                        transaction(() => { run('DELETE FROM gifts WHERE id=?', gp[1]); if (settings().prepared) giftReadiness(); });
+                        transaction(() => { run('DELETE FROM gifts WHERE id=?', gp[1]); if (settings().hunt_prepared) giftReadiness(); });
                         return reply(res, { ok: true });
                     }
                     if (gp && method === "PUT") {
+                        if (settings().hunt_prepared) fail(409, 'Бэлгийн эрлийн бэлтгэлийг цуцалсны дараа бэлгийн тохиргоог өөрчилнө үү.');
                         const b = await jsonBody(req);
                         const g = one("SELECT * FROM gifts WHERE id=?", gp[1]);
                         if (!g)
