@@ -2032,6 +2032,12 @@ tr.me td:first-child {
 .mystery-answer-content ol { padding-left: 20px; margin: 8px 0; }
 .mystery-answer-content li { display: list-item; padding: 3px 0; border: 0; background: none; }
 .mystery-answer-content p { margin: 10px 0 0; color: var(--muted); }
+.mystery-admin-groups { display: grid; gap: 10px; margin-top: 18px; }
+.mystery-admin-group { border: 1px solid var(--line); border-radius: 10px; background: #fffdf8; }
+.mystery-admin-group summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 18px; padding: 13px 16px; cursor: pointer; }
+.mystery-admin-group summary span { color: var(--muted); font-size: 12px; }
+.mystery-admin-group > ol { padding: 0 18px 14px 42px; margin: 0; }
+.mystery-admin-group > ol li { padding: 5px 0; }
 @media (max-width: 620px) {
   .mystery-answer-card { grid-template-columns: 28px 88px minmax(0, 1fr); gap: 10px; padding: 12px; }
   .mystery-answer-card > img { max-height: 130px; }

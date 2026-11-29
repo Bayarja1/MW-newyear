@@ -532,6 +532,12 @@ function Admin({ refreshApp, openQuiz, }: {
     const gift = data.gifts.find((p) => p.id === chosen);
     const question = data.questions.find((p) => p.id === chosen);
     const pending = data.gifts.filter((g) => g.status === "pending");
+    const mysteryGroups = new Map<string, AdminData["mysteryAnswers"]>();
+    for (const answer of data.mysteryAnswers) {
+        const group = mysteryGroups.get(answer.player) ?? [];
+        group.push(answer);
+        mysteryGroups.set(answer.player, group);
+    }
     function formSave(e: FormEvent<HTMLFormElement>) {
         e.preventDefault();
         const f = Object.fromEntries(new FormData(e.currentTarget));
@@ -883,7 +889,14 @@ function Admin({ refreshApp, openQuiz, }: {
                 await api('/admin/mystery/reveal', 'POST', {}); await reload();
                 setNotice('“Энэ хэн бэ?” тоглоомын зөв хариу ажилтнуудад нээгдлээ.');
             })}>{data.settings.mysteryAnswersRevealed ? 'Зөв хариу нээгдсэн' : 'Зөв хариуг харуулах'}</button>
-            {data.settings.mysteryAnswersRevealed && <ol>{data.mysteryAnswers.map((answer, index) => <li key={`${answer.player}-${answer.position}-${index}`}><strong>{answer.player}</strong> · {answer.position + 1}-р case: <strong>{answer.target}</strong>{answer.chosen ? ` · Сонгосон: ${answer.chosen} (${answer.correct ? 'зөв' : 'буруу'})` : ' · Хариулаагүй'}</li>)}</ol>}
+            {data.settings.mysteryAnswersRevealed && <div className="mystery-admin-groups">{[...mysteryGroups.entries()].map(([player, answers], groupIndex) => {
+                const correctCount = answers.filter(answer => answer.correct === 1).length;
+                const answeredCount = answers.filter(answer => answer.chosen).length;
+                return <details className="mystery-admin-group" key={player} open={groupIndex === 0}>
+                  <summary><strong>{player}</strong><span>{correctCount} / {answers.length} зөв · {answeredCount} / {answers.length} хариулсан</span></summary>
+                  <ol>{answers.map(answer => <li key={`${player}-${answer.position}`}><b>{answer.position + 1}-р case:</b> зөв нь <strong>{answer.target}</strong>{answer.chosen ? ` · сонгосон: ${answer.chosen} (${answer.correct ? 'зөв' : 'буруу'})` : ' · хариулаагүй'}</li>)}</ol>
+                </details>;
+            })}</div>}
           </section>
         </section>)}
       {tab === 'Тохиргоо' && <section className="panel admin-card">
