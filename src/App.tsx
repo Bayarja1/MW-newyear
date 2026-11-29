@@ -883,12 +883,16 @@ function Admin({ refreshApp, openQuiz, }: {
           </p>
           <section className="panel admin-card">
             <h2>“Энэ хэн бэ?” зөв хариу</h2>
-            <p>Тоглогчид хариултаа илгээхэд зөв хариуг харахгүй, зөвхөн авсан оноогоо харна. Энэ товчийг дарвал бүх ажилтанд зөв хариу нээгдэнэ.</p>
-            <button className="primary" disabled={busy || !data.settings.mysteryPrepared || !!data.settings.mysteryAnswersRevealed} onClick={() => void run(async () => {
-                if (!confirm('Зөв хариуг бүх ажилтанд харуулах уу? Нээсний дараа буцааж нуухгүй.')) return;
+            <p>Тоглогчид хариултаа илгээхэд зөв хариуг харахгүй, зөвхөн эцсийн оноогоо харна. Админ зөв хариуг бүх ажилтанд харуулах эсвэл буцааж нуух боломжтой.</p>
+            {!data.settings.mysteryAnswersRevealed ? <button className="primary" disabled={busy || !data.settings.mysteryPrepared} onClick={() => void run(async () => {
+                if (!confirm('Зөв хариуг бүх ажилтанд харуулах уу?')) return;
                 await api('/admin/mystery/reveal', 'POST', {}); await reload();
                 setNotice('“Энэ хэн бэ?” тоглоомын зөв хариу ажилтнуудад нээгдлээ.');
-            })}>{data.settings.mysteryAnswersRevealed ? 'Зөв хариу нээгдсэн' : 'Зөв хариуг харуулах'}</button>
+            })}>Зөв хариуг харуулах</button> : <button className="secondary" disabled={busy || !data.settings.mysteryPrepared} onClick={() => void run(async () => {
+                if (!confirm('Зөв хариуг бүх ажилтнаас буцааж нуух уу? Эцсийн оноо хэвээр үлдэнэ.')) return;
+                await api('/admin/mystery/hide', 'POST', {}); await reload();
+                setNotice('“Энэ хэн бэ?” тоглоомын зөв хариуг буцааж нууж, эцсийн оноог хэвээр үлдээлээ.');
+            })}>Зөв хариуг буцааж нуух</button>}
             {data.settings.mysteryAnswersRevealed && <div className="mystery-admin-groups">{[...mysteryGroups.entries()].map(([player, answers], groupIndex) => {
                 const correctCount = answers.filter(answer => answer.correct === 1).length;
                 const answeredCount = answers.filter(answer => answer.chosen).length;

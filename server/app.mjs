@@ -431,6 +431,11 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         run('UPDATE settings SET mystery_answers_revealed=1 WHERE id=1');
                         return reply(res, { ok: true });
                     }
+                    if (method === 'POST' && path === '/api/admin/mystery/hide') {
+                        if (!settings().mystery_prepared) fail(409, '“Энэ хэн бэ?” тоглоом бэлтгэгдээгүй байна.');
+                        run('UPDATE settings SET mystery_answers_revealed=0 WHERE id=1');
+                        return reply(res, { ok: true });
+                    }
                     if (method === "POST" && path === "/api/admin/employees") {
                         assertRegistrationOpen(store);
                         const b = await jsonBody(req);
