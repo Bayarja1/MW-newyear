@@ -13,6 +13,15 @@ function Standings({ rows, final }: { rows: QuizStanding[]; final: boolean }) {
         {!rows.length ? <p>Оролцогч хараахан алга.</p> : null}
     </section>;
 }
+export function QuizAttendance({ attendance }: { attendance: NonNullable<LiveQuiz['attendance']> }) {
+    return <section className="quiz-attendance" aria-live="polite">
+        <div className="quiz-attendance-heading"><div><span>ОРОЛЦОО</span><h2>Сорилд нэгдсэн нь</h2></div><strong>{attendance.joined.length} / {attendance.total}<small>оролцогч</small></strong></div>
+        <div className="quiz-attendance-groups">
+            <div><h3>Нэгдсэн · {attendance.joined.length}</h3>{attendance.joined.length ? <ul>{attendance.joined.map(person => <li key={person.id}>{person.name}</li>)}</ul> : <p>Одоогоор хүн нэгдээгүй байна.</p>}</div>
+            <div><h3>Хүлээгдэж буй · {attendance.missing.length}</h3>{attendance.missing.length ? <ul>{attendance.missing.map(person => <li key={person.id}>{person.name}</li>)}</ul> : <p>Бүх ажилтан нэгдлээ.</p>}</div>
+        </div>
+    </section>;
+}
 export function QuizGame({ isAdmin }: { isAdmin: boolean }) {
     const [snapshot, setSnapshot] = useState<{ game: LiveQuiz; received: number } | null>(null);
     const [clock, setClock] = useState(() => performance.now());
@@ -74,6 +83,7 @@ export function QuizGame({ isAdmin }: { isAdmin: boolean }) {
         {game.stage === 'lobby' ? <section className="panel empty-state quiz-lobby-card"><h2>Бүгд бэлэн үү?</h2><p>Админ асуултыг эхлүүлнэ.</p>
             {!isAdmin ? <button className="primary" disabled={busy || member || !game.open} onClick={() => void act(() => api('/quiz/join', 'POST', { roundId: game.roundId }))}>{member ? 'Та нэгдлээ!' : 'Сорилд нэгдэх'}</button> : null}
         </section> : null}
+        {isAdmin && game.attendance && game.stage !== 'final' ? <QuizAttendance attendance={game.attendance}/> : null}
         {!isAdmin && !member && game.stage !== 'lobby' && game.stage !== 'final' ? <p className="feedback pending">Энэ тойрог эхэлсэн. Дараагийн тойргийн хүлээлгийн өрөөнд нэгдэнэ үү.</p> : null}
         {q && ['ready', 'question', 'reveal'].includes(game.stage) ? <>
             <section className="question-card"><span className="eyebrow">Асуулт {game.position + 1} / {game.total} · {q.points === 'double' ? 'Давхар оноо' : q.points === 'none' ? 'Оноогүй' : 'Энгийн оноо'}</span>

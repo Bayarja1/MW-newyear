@@ -72,6 +72,11 @@ export function createQuiz(store, now, isOpen, gate) {
             deadline: q.deadline, readyUntil: q.ready_until, serverNow: now(), question: safe, choices: mine ? JSON.parse(mine.choices) : null,
             hasJoined: member, players: Number(one('SELECT COUNT(*) n FROM quiz_players').n),
             online: Number(one('SELECT COUNT(*) n FROM quiz_players WHERE seen>?', now() - 20000).n), answered: answerRows.length,
+            attendance: user.role === 'admin' ? {
+                total: Number(one("SELECT COUNT(*) n FROM users WHERE active=1 AND role='employee'").n),
+                joined: all('SELECT u.id,u.name FROM quiz_players p JOIN users u ON u.id=p.user_id ORDER BY u.name'),
+                missing: all("SELECT u.id,u.name FROM users u WHERE u.active=1 AND u.role='employee' AND NOT EXISTS(SELECT 1 FROM quiz_players p WHERE p.user_id=u.id) ORDER BY u.name")
+            } : null,
             score: rawScore(user.id), maximum: q.maximum, eventScore: eventScore(user.id),
             result: revealed ? (mine ? { correct: !!mine.correct, points: mine.points } : { correct: false, points: 0 }) : null,
             counts, standings: revealed ? standings(q) : [], leaderboardFirst: q.leaderboard_first,

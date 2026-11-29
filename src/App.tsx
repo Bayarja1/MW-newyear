@@ -4,7 +4,7 @@ import { Brand, SantaVillage, Snowfall, Celebration, Icon, SantaFlight, SnowImp,
 import { useDepth } from "./components/Depth";
 import "./backend.css";
 import { EmployeeFactsEditor } from "./components/EmployeeFactsEditor";
-import { QuizGame } from "./components/QuizGame";
+import { QuizAttendance, QuizGame } from "./components/QuizGame";
 import { QuizQuestionEditor } from "./components/QuizQuestionEditor";
 const branchLabel = (key: string) => key === 'ub' ? 'УБ' : key === 'uvurkhangai' ? 'Өвөрхангай' : 'Салбар сонгоогүй';
 const branchOptions = <><option value="">Салбар сонгох</option><option value="ub">УБ</option><option value="uvurkhangai">Өвөрхангай</option></>;
@@ -799,6 +799,7 @@ function Admin({ refreshApp, openQuiz, }: {
               Асуулт нэмэх
             </button>
           </div>
+          {data.quiz.attendance ? <QuizAttendance attendance={data.quiz.attendance}/> : null}
           <p>
             Шинэ жилийн {data.questions.filter((q) => q.category === "newyear").length} ·
             Компанийн {data.questions.filter((q) => q.category === "company").length} · Асуултын тоо, ангиллын харьцааг өөрөө сонгоно.

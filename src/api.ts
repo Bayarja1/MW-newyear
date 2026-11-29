@@ -113,6 +113,7 @@ export type LiveQuiz = {
     hasJoined: boolean;
     online: number;
     players: number;
+    attendance: { total: number; joined: { id: string; name: string }[]; missing: { id: string; name: string }[] } | null;
     answered: number;
     score: number;
     maximum: number;
