@@ -736,6 +736,14 @@ function Admin({ refreshApp, openQuiz, }: {
                 })}>Устгах</button>
               </div>))}
           </div>
+          <section className="review-queue">
+            <div className="card-title">
+              <h2>Ирсэн зургийг админ баталгаажуулах · {pending.length}</h2>
+            </div>
+            <p>Ажилтан зураг илгээсний дараа оноо автоматаар нэмэгдэхгүй. Админ зургийг харж баталсан үед +100 оноо олгоно. Тохирохгүй бол шалтгаан бичиж дахин зураг авхуулна.</p>
+            {!pending.length && <p>Хянах зураг одоогоор ирээгүй байна.</p>}
+            {pending.map((g) => <Review key={g.id} gift={g} name={people.find((p) => p.id === g.assigned)?.name || ""} refresh={reload}/>)}
+          </section>
         </section>)}
       {tab === "Сорил" && (<section className="panel admin-card">
           <div className="card-title">
