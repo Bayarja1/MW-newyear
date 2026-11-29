@@ -248,17 +248,18 @@ function Mystery({ state, refresh }: {
     if (!state.mystery.length)
         return <Empty>Зохион байгуулагч ажилтнуудын баримтыг бэлдэж байна.</Empty>;
     if (state.settings.mysteryAnswersRevealed)
-        return (<main className="page-shell"><Header eyebrow="Зөв хариу нээгдлээ" title="Энэ хэн бэ? · хариу" intro={`Таны дүн: ${scoreText(state.scores.mystery)} / 100 оноо`}/><section className="panel empty-state">{answerKey}</section></main>);
+        return (<main className="page-shell"><Header eyebrow="Зөв хариу нээгдлээ" title="Энэ хэн бэ? · хариу" intro={`Зөв таасан нь ${state.mysteryResult?.correct ?? 0} / ${state.mysteryResult?.total ?? state.mystery.length} · Таны дүн ${scoreText(state.scores.mystery)} / 100 оноо`}/><section className="panel empty-state">{answerKey}</section></main>);
     if (!current)
         return (<Empty>
-        <h2>Бүх {state.mystery.length} ажилтныг таалаа!</h2>
+        <h2>Бүх {state.mystery.length} таавраа бөглөж дууслаа!</h2>
+        <p>Зөв таасан нь: <strong>{state.mysteryResult?.correct ?? 0} / {state.mysteryResult?.total ?? state.mystery.length}</strong></p>
         <p>Таны оноо: {scoreText(state.scores.mystery)} / 100</p>
         {answerKey}
       </Empty>);
     if (expired)
         return (<main className="page-shell">
           <Header eyebrow="Даалгавар дууслаа" title="20 минут дууслаа" intro="Хариултыг илгээх хугацаа хаагдсан."/>
-          <section className="panel empty-state"><h2>Таны дүн</h2>{finalScoreReady ? <p className="score-display">{scoreText(state.scores.mystery)} / 100 оноо</p> : <p>Оноог тооцоолж байна…</p>}<p>Аль ажилтан ямар case байсан зөв хариуг зохион байгуулагч нээсний дараа харуулна.</p>{answerKey}</section>
+          <section className="panel empty-state"><h2>Таны дүн</h2>{finalScoreReady ? <><p>Зөв таасан нь: <strong>{state.mysteryResult?.correct ?? 0} / {state.mysteryResult?.total ?? state.mystery.length}</strong></p><p className="score-display">{scoreText(state.scores.mystery)} / 100 оноо</p></> : <p>Оноог тооцоолж байна…</p>}<p>Аль ажилтан ямар case байсан зөв хариуг зохион байгуулагч нээсний дараа харуулна.</p>{answerKey}</section>
         </main>);
     return (<main className="page-shell">
       <Header eyebrow="100 хүртэл оноо · 20 минут" title="Энэ хэн бэ?" intro="Бага насны зураг, хоёр баримтаар бусад бүх ажилтныг нэг нэг удаа таагаарай."/>

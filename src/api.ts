@@ -83,6 +83,7 @@ export type AppState = {
     access: TaskAccess[];
     released: boolean;
     scores: Scores;
+    mysteryResult?: { correct: number; total: number } | null;
     employees: Person[];
     giftProgress: { approved: number; total: number };
     gift: Gift | null;

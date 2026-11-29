@@ -148,6 +148,8 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
     function state(user) {
         const c = settings();
         const list = employees();
+        const mysteryDone = mysteryScoreVisible(user.id);
+        const mysteryResult = mysteryDone ? one('SELECT COUNT(*) total,COALESCE(SUM(correct),0) correct FROM mystery WHERE player=? AND active=1', user.id) : null;
         const gift = one("SELECT id,label,clue,second_clue,branch,status,note,photo IS NOT NULL AS hasPhoto FROM gifts WHERE assigned=?", user.id);
         const mystery = all("SELECT m.id,m.position,m.chosen,m.correct,u.name AS targetName,u.facts,u.childhood_photo IS NOT NULL AS hasPhoto FROM mystery m JOIN users u ON u.id=m.target WHERE m.player=? AND m.active=1 ORDER BY m.position", user.id).map((q) => ({
             id: q.id,
@@ -159,7 +161,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
             photo: q.hasPhoto ? `/api/mystery/${q.id}/photo` : null,
         }));
         const scores = score(user.id);
-        if (!mysteryScoreVisible(user.id)) scores.mystery = 0;
+        if (!mysteryDone) scores.mystery = 0;
         return {
             me: {
                 id: user.id,
@@ -182,6 +184,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
             access: taskAccess(),
             released: released(),
             scores,
+            mysteryResult: mysteryResult ? { correct: Number(mysteryResult.correct), total: Number(mysteryResult.total) } : null,
             employees: list,
             giftProgress: { approved: Number(one("SELECT COUNT(*) n FROM gifts WHERE status='approved'").n), total: Number(one("SELECT COUNT(*) n FROM gifts").n) },
             gift: isOpen("hunt") && gift
