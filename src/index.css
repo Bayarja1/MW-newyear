@@ -1485,6 +1485,20 @@
   right: -250px;
   bottom: -250px;
 }
+.quiz-shell .quiz-standings {
+  width: min(100%, 920px);
+  padding: 24px;
+  background: #fffdf8;
+  color: var(--ink);
+}
+.quiz-shell .quiz-standings h2,
+.quiz-shell .quiz-standings caption,
+.quiz-shell .quiz-standings td {
+  color: var(--ink);
+}
+.quiz-shell .quiz-standings th {
+  color: var(--muted);
+}
 .lobby-card {
   position: relative;
   z-index: 2;
@@ -1578,14 +1592,6 @@
   padding: 25px 5vw 50px;
   background: linear-gradient(145deg, #f9f4e9, #eee3ce);
 }
-.quiz-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11px;
-  font-weight: 800;
-  color: #647269;
-}
 .timer {
   display: flex;
   align-items: center;
@@ -1609,6 +1615,11 @@
   text-align: center;
   max-width: 930px;
   margin: 55px auto 45px;
+}
+.quiz-countdown {
+  margin: 18px 0 0;
+  color: var(--red);
+  font-weight: 800;
 }
 .question-card h1 {
   font-size: clamp(31px, 4.5vw, 57px);
@@ -1681,13 +1692,9 @@
   border: 1px solid var(--line);
   border-radius: 11px;
   padding: 15px 18px;
-  display: flex;
-  align-items: center;
-  gap: 15px;
+  display: grid;
+  gap: 8px;
   box-shadow: var(--shadow);
-}
-.explanation > div {
-  flex: 1;
 }
 .explanation strong {
   font-size: 13px;
@@ -1695,7 +1702,26 @@
 .explanation p {
   font-size: 11px;
   color: var(--muted);
-  margin: 3px 0 0;
+  margin: 0;
+}
+.explanation .quiz-result {
+  margin-top: 5px;
+  padding: 13px 16px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 800;
+  text-align: center;
+}
+.explanation .quiz-result.is-correct {
+  background: #eaf4ed;
+  border-color: #bbd7c4;
+  color: #276143;
+}
+.explanation .quiz-result.is-wrong {
+  background: #f3f0e9;
+  border-color: #ded8ca;
+  color: #59645e;
 }
 .answer-check {
   width: 36px;
@@ -2641,21 +2667,11 @@ footer > span {
     min-height: 78px;
     font-size: 15px;
   }
-  .quiz-top {
-    font-size: 9px;
-  }
   .question-card {
     margin: 40px auto 30px;
   }
   .question-card h1 {
     font-size: 31px;
-  }
-  .explanation {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-  .explanation .primary {
-    width: 100%;
   }
   .podium {
     height: 260px;

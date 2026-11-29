@@ -68,19 +68,17 @@ export function QuizGame({ isAdmin }: { isAdmin: boolean }) {
     const send = (answer: number[]) => act(() => api('/quiz/answer', 'POST', { roundId: game.roundId, id: q?.id, choices: answer }));
     const control = (action: string) => act(() => api('/admin/quiz/control', 'POST', { action, roundId: game.roundId, version: game.version }));
     return <main className="quiz-shell">
-        <header className="page-header"><span className="eyebrow">Хурд · Мэдлэг · Хамтын догдлол</span><h1>Ид шидийн өртөө · Шууд сорил</h1>
-            <p>Хурдан зөв хариулбал өндөр оноо. Сорилын оноог баярын 100 хүртэл оноонд хөрвүүлнэ; дахин тоглоход хамгийн сайн дүн хадгалагдана.</p>
-        </header>
+        <header className="page-header"><span className="eyebrow">Хурд · Мэдлэг · Хамтын догдлол</span><h1>Ид шидийн өртөө · Шууд сорил</h1></header>
         {error ? <p className="feedback error" role="alert">{error}</p> : null}
         {!game.open ? <p className="feedback pending">Сорил одоогоор хаалттай байна.</p> : null}
-        <div className="quiz-top"><span>{game.players} оролцогч · {game.online} онлайн</span><span>{game.answered} хариулт</span><span>{game.stage === 'ready' ? `Бэлдээрэй · ${seconds}` : game.stage === 'question' ? `${seconds} секунд` : game.stage === 'lobby' ? 'Эхлэхийг хүлээж байна' : game.stage === 'final' ? 'Дууссан' : game.stage === 'leaderboard' ? 'Онооны самбар' : 'Хариулт нээгдсэн'}</span></div>
-        {game.stage === 'lobby' ? <section className="panel empty-state"><h2>Бүгд бэлэн үү?</h2><p>{game.players} оролцогч нэгдсэн. Админ асуултыг эхлүүлнэ.</p>
+        {game.stage === 'lobby' ? <section className="panel empty-state"><h2>Бүгд бэлэн үү?</h2><p>Админ асуултыг эхлүүлнэ.</p>
             {!isAdmin ? <button className="primary" disabled={busy || member || !game.open} onClick={() => void act(() => api('/quiz/join', 'POST', { roundId: game.roundId }))}>{member ? 'Та нэгдлээ!' : 'Сорилд нэгдэх'}</button> : null}
         </section> : null}
         {!isAdmin && !member && game.stage !== 'lobby' && game.stage !== 'final' ? <p className="feedback pending">Энэ тойрог эхэлсэн. Дараагийн тойргийн хүлээлгийн өрөөнд нэгдэнэ үү.</p> : null}
         {q && ['ready', 'question', 'reveal'].includes(game.stage) ? <>
             <section className="question-card"><span className="eyebrow">Асуулт {game.position + 1} / {game.total} · {q.points === 'double' ? 'Давхар оноо' : q.points === 'none' ? 'Оноогүй' : 'Энгийн оноо'}</span>
                 <h2>{q.question}</h2>{q.image ? <img className="quiz-question-image" src={q.image} alt="Асуултын зураг"/> : null}
+                {game.stage === 'question' ? <p className="quiz-countdown" aria-live="polite">{seconds} секунд үлдлээ</p> : null}
                 {game.stage === 'ready' ? <div className="quiz-ready" aria-live="polite"><strong>{seconds}</strong><p>Бэлдээрэй!</p></div> : null}
             </section>
             {game.stage !== 'ready' ? <><p>{q.selection === 'multiple' ? 'Бүх зөв хариултыг сонгоод илгээнэ үү.' : 'Нэг зөв хариултыг сонгоно уу.'}</p>
@@ -96,7 +94,7 @@ export function QuizGame({ isAdmin }: { isAdmin: boolean }) {
                 {game.stage === 'question' && game.choices !== null ? <p className="feedback success">Хариулт илгээгдлээ! Бусад оролцогчдыг хүлээж байна.</p> : null}
             </> : null}
             {game.stage === 'reveal' ? <section className="explanation"><strong>Зөв хариулт: {q.correctChoices?.map(i => q.answers[i]).join(', ')}</strong><p>{q.explanation}</p>
-                {!isAdmin && member ? <p>{game.result?.correct ? `Зөв хариуллаа! +${game.result.points} оноо` : 'Энэ удаа оноо авсангүй.'}</p> : null}
+                {!isAdmin && member ? <p className={`quiz-result ${game.result?.correct ? 'is-correct' : 'is-wrong'}`} role="status">{game.result?.correct ? `Зөв хариуллаа! +${game.result.points} оноо` : 'Энэ удаа оноо авсангүй.'}</p> : null}
             </section> : null}
         </> : null}
         {game.stage === 'final' ? <section className="panel empty-state"><h2>Сорил дууслаа!</h2>{!isAdmin ? <><p>Таны сорилын оноо: {game.score}</p><p>Баярын хамгийн сайн оноо: {game.eventScore} / 100</p></> : null}</section> : null}
@@ -108,6 +106,5 @@ export function QuizGame({ isAdmin }: { isAdmin: boolean }) {
             {!['lobby','final'].includes(game.stage) ? <button className="secondary" disabled={busy || !game.open} onClick={() => { if (confirm('Одоогийн сорилыг дуусгаж дүнг хадгалах уу?')) void control('finish'); }}>Сорилыг эрт дуусгах</button> : null}
             {game.stage === 'final' ? <button className="primary" disabled={busy || !game.open} onClick={() => { if (confirm('Өмнөх дүнг хадгалаад шинэ тойрог үүсгэх үү? Оролцогчид дахин нэгдэнэ.')) void control('new'); }}>Шинэ тойрог · Дахин тоглох</button> : null}
         </div> : null}
-        {revealed ? <p className="quiz-scoring-note">Энгийн зөв хариулт 500–1000, давхар 1000–2000 оноо. Олон сонголтын бүх зөв хариулт таарсан үед оноо авна.</p> : null}
     </main>;
 }

@@ -169,7 +169,7 @@ function Home({ state, navigate }: {
             </div>
             <div className="stat">
               <small>Оролцогчид</small>
-              <strong>{state.employees.length} хамтрагч</strong>
+              <strong>{state.employees.length} оролцогч</strong>
             </div>
             <div className="stat">
               <small>Нээлттэй таск</small>
