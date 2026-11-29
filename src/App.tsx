@@ -14,7 +14,7 @@ const nav: {
     label: string;
     icon: string;
 }[] = [
-    { id: "home", label: "Миний долоо хоног", icon: "⌂" },
+    { id: "home", label: "Нүүр", icon: "⌂" },
     { id: "mystery", label: "Энэ хэн бэ?", icon: "?" },
     { id: "hunt", label: "Бэлгийн эрэл", icon: "◇" },
     { id: "quiz", label: "Сорил", icon: "◆" },
@@ -228,14 +228,35 @@ function Mystery({ state, refresh }: {
     const [activeId, setActiveId] = useState(() => state.mystery.find((q) => q.chosen === null)?.id);
     const current = state.mystery.find((q) => q.id === activeId);
     const answered = state.mystery.filter((q) => q.chosen !== null).length;
+    const mysteryOpen = taskOpen(state, "mystery");
+    const sessionDeadline = useRef<number | null>(null);
     useEffect(() => {
-        if (state.settings.mysteryAnswersRevealed) return;
+        if (state.settings.mysteryAnswersRevealed || !mysteryOpen) {
+            setSession(null);
+            sessionDeadline.current = null;
+            return;
+        }
         let live = true;
-        void api<{ deadline: number; serverNow: number }>("/mystery/session").then(value => {
-            if (live) setSession({ deadline: value.deadline, offset: value.serverNow - Date.now() });
+        const syncSession = () => void api<{ deadline: number; serverNow: number }>("/mystery/session").then(value => {
+            if (!live) return;
+            if (sessionDeadline.current !== value.deadline) {
+                sessionDeadline.current = value.deadline;
+                setFinalScoreReady(false);
+            }
+            setSession({ deadline: value.deadline, offset: value.serverNow - Date.now() });
+            setSessionError("");
         }).catch(e => { if (live) setSessionError(e instanceof Error ? e.message : "Хугацаа эхлүүлж чадсангүй."); });
-        return () => { live = false; };
-    }, [state.settings.mysteryAnswersRevealed]);
+        syncSession();
+        const poll = window.setInterval(syncSession, 5000);
+        return () => { live = false; clearInterval(poll); };
+    }, [state.settings.mysteryAnswersRevealed, mysteryOpen]);
+    useEffect(() => {
+        if (state.mystery.length && !state.mystery.some((q) => q.id === activeId)) {
+            setActiveId(state.mystery.find((q) => q.chosen === null)?.id);
+            setChosen("");
+            setResult(null);
+        }
+    }, [state.mystery, activeId]);
     useEffect(() => {
         const interval = window.setInterval(() => setClock(Date.now()), 1000);
         return () => window.clearInterval(interval);
@@ -342,7 +363,7 @@ function Hunt({ state, refresh }: {
     state: AppState;
     refresh: () => Promise<void>;
 }) {
-    const [spinning, setSpinning] = useState(false), [second, setSecond] = useState(false), [file, setFile] = useState<File | null>(null), [preview, setPreview] = useState("");
+    const [spinning, setSpinning] = useState(false), [second, setSecond] = useState(false), [file, setFile] = useState<File | null>(null), [preview, setPreview] = useState(""), [location, setLocation] = useState("");
     const { busy, error, run } = useAction();
     const input = useRef<HTMLInputElement>(null);
     useEffect(() => {
@@ -355,6 +376,7 @@ function Hunt({ state, refresh }: {
         return () => URL.revokeObjectURL(url);
     }, [file]);
     const gift = state.gift;
+    useEffect(() => setLocation(gift?.found_location || ""), [gift?.id, gift?.found_location]);
     return (<main className="page-shell">
       <Header eyebrow="100 хүртэл оноо" title="Нуугдсан бэлгийн эрэл" intro="Өөрийн салбарын бэлгээс хүн бүрт давтагдашгүй нэг бэлэг онооно."/>
       <div className="hunt-layout">
@@ -399,20 +421,24 @@ function Hunt({ state, refresh }: {
                   <img src={preview || gift.photo!} alt="Бэлгийн нотлох зураг"/>
                 </div>)}
               {["clue", "retry"].includes(gift.status) && (<>
+                  <label className="gift-location-field">Бэлэг олсон газар
+                    <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Жишээ: жижиг гацуурын орой" maxLength={200} required/>
+                  </label>
                   <button className="upload-box" onClick={() => input.current?.click()}>
                     <Icon name="camera" size={28}/>
-                    <strong>{file ? "Зургаа солих" : "Бэлгээ олсон зургаа нэмэх"}</strong>
-                    <small>JPG, PNG, WebP · 5 MB хүртэл</small>
+                    <strong>{file ? "Зургаа солих" : "Бэлгийн зураг нэмэх"}</strong>
+                    <small>Олсон газрын нэр, зургаа хамт илгээнэ үү · JPG, PNG, WebP · 5 MB хүртэл</small>
                   </button>
                   <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden onChange={(e) => setFile(e.target.files?.[0] || null)}/>
-                  <button className="primary wide" disabled={!file || busy || !taskOpen(state, "hunt")} onClick={() => void run(async () => {
+                  <button className="primary wide" disabled={!file || !location.trim() || busy || !taskOpen(state, "hunt")} onClick={() => void run(async () => {
                     if (file) {
-                        await api(`/gifts/${gift.id}/photo`, "POST", file);
+                        await api(`/gifts/${gift.id}/photo?location=${encodeURIComponent(location.trim())}`, "POST", file);
                         setFile(null);
+                        setLocation("");
                         await refresh();
                     }
                 })}>
-                    Зургаа илгээх
+                    Байршил, зургаа илгээх
                   </button>
                 </>)}
               {gift.status === "pending" && (<p className="feedback pending">
@@ -458,7 +484,7 @@ function Leaderboard({ state }: {
         <p>Таны одоогийн оноо: {scoreText(total(state.scores))} / 300</p>
       </Empty>);
     return (<main className="page-shell">
-      <Header eyebrow="Нууц тайлагдлаа" title="Хамтдаа бүтээсэн догдлол" intro="Нийт 300 онооноос · Ижил оноотой ажилтнууд ижил байр эзэлнэ."/>
+      <Header eyebrow="Нууц тайлагдлаа" title="Идэвхтэй оролцсонд баярлалаа"/>
       <ErrorNote message={error}/>
       <div className="table-scroll">
         <table>
@@ -942,6 +968,7 @@ function Review({ gift, name, refresh, }: {
           {name} · {gift.label}
         </h3>
         <p>{gift.clue}</p>
+        {gift.found_location ? <p><strong>Олсон газар:</strong> {gift.found_location}</p> : null}
         <label>
           Дахин зураг хүсэх шалтгаан
           <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500}/>

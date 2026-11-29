@@ -150,7 +150,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
         const list = employees();
         const mysteryDone = mysteryScoreVisible(user.id);
         const mysteryResult = mysteryDone ? one('SELECT COUNT(*) total,COALESCE(SUM(correct),0) correct FROM mystery WHERE player=? AND active=1', user.id) : null;
-        const gift = one("SELECT id,label,clue,second_clue,branch,status,note,photo IS NOT NULL AS hasPhoto FROM gifts WHERE assigned=?", user.id);
+        const gift = one("SELECT id,label,clue,second_clue,branch,status,note,found_location,photo IS NOT NULL AS hasPhoto FROM gifts WHERE assigned=?", user.id);
         const mystery = all("SELECT m.id,m.position,m.chosen,m.correct,u.name AS targetName,u.facts,u.childhood_photo IS NOT NULL AS hasPhoto FROM mystery m JOIN users u ON u.id=m.target WHERE m.player=? AND m.active=1 ORDER BY m.position", user.id).map((q) => ({
             id: q.id,
             position: q.position,
@@ -204,8 +204,8 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
         res.setHeader("X-Frame-Options", "DENY");
         const method = req.method;
         try {
-            let path;
-            try { path = new URL(req.url, 'http://localhost').pathname; }
+            let path, requestUrl;
+            try { requestUrl = new URL(req.url, 'http://localhost'); path = requestUrl.pathname; }
             catch { fail(400, 'Хүсэлтийн хаяг буруу байна.'); }
             if (path === "/api/health")
                 return reply(res, { ok: true });
@@ -366,13 +366,15 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         gate("hunt");
                         if (g.assigned !== user.id || !["clue", "retry"].includes(g.status))
                             fail(409, "Одоо зураг солих боломжгүй.");
+                        const locationValue = requestUrl.searchParams.get('location');
+                        const location = locationValue === null ? '' : str(locationValue, 2, 200);
                         const bytes = await body(req, 5 * 1024 * 1024);
                         let photo;
                         try { photo = await normalizePhoto(bytes); }
                         catch { fail(415, 'Бүрэн, зөв JPG, PNG эсвэл WebP зураг оруулна уу.'); }
                         // Uploading and decoding are async: enforce the current state again.
                         gate('hunt');
-                        const changed = run("UPDATE gifts SET photo=?,mime='image/webp',status='pending',note='' WHERE id=? AND assigned=? AND status IN ('clue','retry')", photo, g.id, user.id);
+                        const changed = run("UPDATE gifts SET photo=?,mime='image/webp',found_location=?,status='pending',note='' WHERE id=? AND assigned=? AND status IN ('clue','retry')", photo, location, g.id, user.id);
                         if (!changed.changes) fail(409, 'Бэлгийн төлөв өөрчлөгдсөн. Зураг солих боломжгүй.');
                         return reply(res, { ok: true });
                     }
@@ -418,7 +420,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                             registrationLocked: !!settings().mystery_prepared || !!settings().hunt_prepared,
                             access: taskAccess(),
                             employees: all("SELECT id,username,name,department,branch,role,active,facts,childhood_photo IS NOT NULL AS hasPhoto FROM users ORDER BY name").map((u) => ({ ...u, facts: JSON.parse(u.facts).slice(0, 2), photo: u.hasPhoto ? `/api/admin/employees/${u.id}/photo` : null })),
-                            gifts: all("SELECT id,label,clue,second_clue,branch,assigned,status,note,photo IS NOT NULL AS hasPhoto FROM gifts ORDER BY label"),
+                            gifts: all("SELECT id,label,clue,second_clue,branch,assigned,status,note,found_location,photo IS NOT NULL AS hasPhoto FROM gifts ORDER BY label"),
                             questions: all("SELECT * FROM questions ORDER BY position").map(({ image, correct_choices, ...q }) => ({
                                 ...q, answers: JSON.parse(q.answers), correctChoices: quizEngine.correctChoices({ ...q, correct_choices }),
                                 image: image ? '/api/quiz/questions/' + q.id + '/image' : null,
@@ -587,7 +589,12 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         if (b.open && b.task === 'hunt' && !settings().hunt_prepared) fail(409, '“Бэлгийн эрэл” тоглоомыг эхлээд бэлтгэнэ үү.');
                         if (b.open && b.task === 'quiz' && !one('SELECT id FROM questions LIMIT 1')) fail(409, 'Сорилыг нээхээс өмнө асуулт оруулна уу.');
                         if (b.task === "hunt" && b.open) giftReadiness();
-                        run("UPDATE task_controls SET opened=? WHERE task=?", Number(b.open), b.task);
+                        transaction(() => {
+                            const previous = !!one('SELECT opened FROM task_controls WHERE task=?', b.task)?.opened;
+                            if (b.task === 'mystery' && b.open && !previous)
+                                run('DELETE FROM mystery_sessions');
+                            run("UPDATE task_controls SET opened=? WHERE task=?", Number(b.open), b.task);
+                        });
                         return reply(res, { access: taskAccess() });
                     }
                     if (path === "/api/admin/gifts" && method === "POST") {

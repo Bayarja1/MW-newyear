@@ -57,6 +57,7 @@ export type Gift = {
     label: string;
     clue: string;
     second_clue: string;
+    found_location?: string;
     status: string;
     note: string;
     assigned?: string | null;

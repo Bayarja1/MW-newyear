@@ -1168,6 +1168,28 @@
   border-radius: 8px;
   color: #73582d;
 }
+.gift-location-field {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 800;
+}
+.gift-location-field input {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 1px solid #d7cbb2;
+  border-radius: 9px;
+  background: #fffdf8;
+  color: var(--ink);
+  font-size: 14px;
+}
+.gift-location-field input::placeholder {
+  color: #8c958e;
+  font-weight: 500;
+}
 .upload-box {
   width: 100%;
   min-height: 150px;
@@ -1482,11 +1504,12 @@
 }
 .quiz-shell > .empty-state {
   padding: clamp(24px, 5vw, 48px);
-  border: 1px solid #e7dcc8;
+  border: 1px solid #b4c6b5;
   border-radius: 18px;
-  background: #fffdf8;
+  background: linear-gradient(145deg, #e9efe8, #dfe8e0);
   color: var(--ink);
   text-align: center;
+  box-shadow: 0 16px 38px #071a1426;
 }
 .quiz-shell > .empty-state h2,
 .quiz-shell > .empty-state p {
@@ -1520,10 +1543,11 @@
 .quiz-shell .quiz-standings {
   width: min(100%, 920px);
   padding: clamp(16px, 3vw, 28px);
-  border: 1px solid #e7dcc8;
+  border: 1px solid #b4c6b5;
   border-radius: 18px;
-  background: #fffdf8;
+  background: linear-gradient(145deg, #e9efe8, #dfe8e0);
   color: var(--ink);
+  box-shadow: 0 16px 38px #071a1426;
 }
 .quiz-shell .quiz-standings h2,
 .quiz-shell .quiz-standings caption,
@@ -1637,9 +1661,9 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  border: 1px solid #e4dccb;
+  border: 1px solid #c1cec2;
   border-radius: 15px;
-  background: #f1f3f2;
+  background: linear-gradient(145deg, #e6ece7, #d9e3dc);
   color: var(--ink);
   text-align: center;
 }
@@ -1647,8 +1671,8 @@
   grid-column: 2;
   grid-row: 1;
   min-height: 220px;
-  border-color: #e6cd80;
-  background: linear-gradient(160deg, #fff5d2, #f4e4ad);
+  border-color: #d5b85f;
+  background: linear-gradient(160deg, #f6e9b9, #ead797);
 }
 .quiz-podium .podium-place:nth-child(2) {
   grid-column: 1;
@@ -1657,7 +1681,7 @@
 .quiz-podium .podium-place:nth-child(3) {
   grid-column: 3;
   grid-row: 1;
-  background: #f6eee8;
+  background: linear-gradient(145deg, #eee5dc, #e1d7cb);
 }
 .quiz-podium .podium-place > span {
   font-size: 30px;
@@ -1678,8 +1702,12 @@
   font-size: 12px;
 }
 .quiz-shell .quiz-standings .table-scroll {
-  border: 1px solid #e8e3d8;
+  border: 1px solid #c1cec2;
   border-radius: 12px;
+  background: #edf1eb;
+}
+.quiz-shell .quiz-standings td {
+  border-bottom-color: #cbd4ca;
 }
 .quiz-shell .quiz-standings table {
   min-width: 0;
