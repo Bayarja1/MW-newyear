@@ -7,8 +7,8 @@ function Standings({ rows, final }: { rows: QuizStanding[]; final: boolean }) {
         {final ? <div className="quiz-podium">{rows.slice(0, 3).map((row, i) => <article className={`podium-place podium-${i + 1}`} key={row.id}>
             <span aria-hidden="true">{['🥇', '🥈', '🥉'][i]}</span><h3>{row.name}</h3><strong>{row.score} оноо</strong><small>{row.rank}-р байр</small>
         </article>)}</div> : null}
-        <div className="table-scroll"><table><caption>Бүх оролцогчийн байр</caption><thead><tr><th>Байр</th><th>Ажилтан</th><th>Сорилын оноо</th><th>Баярын оноо</th></tr></thead>
-            <tbody>{rows.map(row => <tr key={row.id}><td>{row.rank}</td><td>{row.name}</td><td>{row.score}</td><td>{row.grade} / 100</td></tr>)}</tbody>
+        <div className="table-scroll"><table><caption>Бүх оролцогчийн байр</caption><thead><tr><th>Байр</th><th>Ажилтан</th><th>Сорилын оноо</th></tr></thead>
+            <tbody>{rows.map(row => <tr key={row.id}><td>{row.rank}</td><td>{row.name}</td><td>{row.score}</td></tr>)}</tbody>
         </table></div>
         {!rows.length ? <p>Оролцогч хараахан алга.</p> : null}
     </section>;
@@ -71,7 +71,7 @@ export function QuizGame({ isAdmin }: { isAdmin: boolean }) {
         <header className="page-header"><span className="eyebrow">Хурд · Мэдлэг · Хамтын догдлол</span><h1>Ид шидийн өртөө · Шууд сорил</h1></header>
         {error ? <p className="feedback error" role="alert">{error}</p> : null}
         {!game.open ? <p className="feedback pending">Сорил одоогоор хаалттай байна.</p> : null}
-        {game.stage === 'lobby' ? <section className="panel empty-state"><h2>Бүгд бэлэн үү?</h2><p>Админ асуултыг эхлүүлнэ.</p>
+        {game.stage === 'lobby' ? <section className="panel empty-state quiz-lobby-card"><h2>Бүгд бэлэн үү?</h2><p>Админ асуултыг эхлүүлнэ.</p>
             {!isAdmin ? <button className="primary" disabled={busy || member || !game.open} onClick={() => void act(() => api('/quiz/join', 'POST', { roundId: game.roundId }))}>{member ? 'Та нэгдлээ!' : 'Сорилд нэгдэх'}</button> : null}
         </section> : null}
         {!isAdmin && !member && game.stage !== 'lobby' && game.stage !== 'final' ? <p className="feedback pending">Энэ тойрог эхэлсэн. Дараагийн тойргийн хүлээлгийн өрөөнд нэгдэнэ үү.</p> : null}

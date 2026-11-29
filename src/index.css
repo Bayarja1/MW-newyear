@@ -1456,14 +1456,46 @@
   margin-top: 110px;
 }
 .quiz-shell {
+  width: 100%;
   min-height: calc(100vh - 124px);
   display: grid;
-  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-content: start;
+  gap: 24px;
   background: radial-gradient(circle at center, #2b624c, #0f2d24 70%);
   color: white;
   position: relative;
-  overflow: hidden;
-  padding: 40px;
+  overflow: clip;
+  padding: clamp(24px, 5vw, 48px) clamp(16px, 4vw, 48px);
+}
+.quiz-shell > * {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 1100px);
+  min-width: 0;
+}
+.quiz-shell > .page-header {
+  width: min(100%, 900px);
+  margin: 0 auto;
+  text-align: center;
+}
+.quiz-shell > .empty-state {
+  padding: clamp(24px, 5vw, 48px);
+  border: 1px solid #e7dcc8;
+  border-radius: 18px;
+  background: #fffdf8;
+  color: var(--ink);
+  text-align: center;
+}
+.quiz-shell > .empty-state h2,
+.quiz-shell > .empty-state p {
+  color: var(--ink);
+}
+.quiz-shell > .quiz-lobby-card {
+  border-color: #ddc58f;
+  background: linear-gradient(145deg, #fff8e8, #f2e6c8);
+  box-shadow: 0 18px 44px #091b152e;
 }
 .quiz-shell::before,
 .quiz-shell::after {
@@ -1487,7 +1519,9 @@
 }
 .quiz-shell .quiz-standings {
   width: min(100%, 920px);
-  padding: 24px;
+  padding: clamp(16px, 3vw, 28px);
+  border: 1px solid #e7dcc8;
+  border-radius: 18px;
   background: #fffdf8;
   color: var(--ink);
 }
@@ -1498,6 +1532,74 @@
 }
 .quiz-shell .quiz-standings th {
   color: var(--muted);
+}
+.quiz-podium {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 14px;
+  margin: 20px 0 26px;
+}
+.quiz-podium .podium-place {
+  min-width: 0;
+  min-height: 180px;
+  padding: 22px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid #e4dccb;
+  border-radius: 15px;
+  background: #f1f3f2;
+  color: var(--ink);
+  text-align: center;
+}
+.quiz-podium .podium-place:nth-child(1) {
+  grid-column: 2;
+  grid-row: 1;
+  min-height: 220px;
+  border-color: #e6cd80;
+  background: linear-gradient(160deg, #fff5d2, #f4e4ad);
+}
+.quiz-podium .podium-place:nth-child(2) {
+  grid-column: 1;
+  grid-row: 1;
+}
+.quiz-podium .podium-place:nth-child(3) {
+  grid-column: 3;
+  grid-row: 1;
+  background: #f6eee8;
+}
+.quiz-podium .podium-place > span {
+  font-size: 30px;
+  line-height: 1;
+}
+.quiz-podium .podium-place h3 {
+  margin: 4px 0 0;
+  color: var(--ink);
+  font-size: clamp(13px, 1.7vw, 18px);
+  overflow-wrap: anywhere;
+}
+.quiz-podium .podium-place strong {
+  color: var(--green);
+  font-size: 16px;
+}
+.quiz-podium .podium-place small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.quiz-shell .quiz-standings .table-scroll {
+  border: 1px solid #e8e3d8;
+  border-radius: 12px;
+}
+.quiz-shell .quiz-standings table {
+  min-width: 0;
+  table-layout: fixed;
+}
+.quiz-shell .quiz-standings td:nth-child(2) {
+  display: table-cell;
+  overflow-wrap: anywhere;
 }
 .lobby-card {
   position: relative;
@@ -2248,6 +2350,12 @@ tr.me td:first-child {
   border-radius: 5px;
   font-size: 9px;
 }
+.quiz-shell > .quiz-controls {
+  width: min(100%, 1100px);
+  margin-top: 0;
+  justify-content: center;
+  flex-wrap: wrap;
+}
 .gift-admin > div {
   display: flex;
   align-items: center;
@@ -2865,7 +2973,44 @@ footer > span {
     padding: 12px 30px;
   }
   .quiz-shell {
-    padding: 30px 20px;
+    gap: 18px;
+    padding: 24px 16px;
+  }
+  .quiz-shell > .page-header h1 {
+    font-size: clamp(28px, 8vw, 38px);
+    line-height: 1.16;
+    overflow-wrap: anywhere;
+  }
+  .quiz-podium {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin: 14px 0 18px;
+  }
+  .quiz-podium .podium-place:nth-child(1) {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    min-height: 155px;
+  }
+  .quiz-podium .podium-place:nth-child(2) {
+    grid-column: 1;
+    grid-row: 2;
+    min-height: 135px;
+  }
+  .quiz-podium .podium-place:nth-child(3) {
+    grid-column: 2;
+    grid-row: 2;
+    min-height: 135px;
+  }
+  .quiz-shell .quiz-standings {
+    padding: 16px 12px;
+  }
+  .quiz-shell .quiz-standings table {
+    min-width: 520px;
+  }
+  .quiz-shell .quiz-controls button {
+    flex: 1 1 145px;
+    min-height: 44px;
+    font-size: 12px;
   }
   .answers button {
     padding: 14px;
