@@ -244,7 +244,16 @@ function Mystery({ state, refresh }: {
     const secondsLeft = remaining === null ? null : Math.ceil(remaining / 1000);
     const expired = secondsLeft === 0;
     useEffect(() => { if (expired) void refresh().then(() => setFinalScoreReady(true)); }, [expired]);
-    const answerKey = state.settings.mysteryAnswersRevealed ? <ol className="facts">{state.mystery.map((item, index) => <li key={item.id}><b>{String(index + 1).padStart(2, '0')}</b><span>Зөв хариулт: <strong>{item.targetName}</strong>{item.chosen ? ` · Таны сонголт: ${state.employees.find(person => person.id === item.chosen)?.name ?? '—'}` : ' · Хариулаагүй'}</span></li>)}</ol> : null;
+    const answerKey = state.settings.mysteryAnswersRevealed ? <ol className="mystery-answer-key">{state.mystery.map((item, index) => <li className="mystery-answer-card" key={item.id}>
+      <b className="mystery-answer-number">{String(index + 1).padStart(2, '0')}</b>
+      {item.photo && <img src={item.photo} alt={`${item.targetName} · бага насны зураг`}/>}
+      <div className="mystery-answer-content">
+        <h3>{item.targetName}</h3>
+        <strong>Баримтууд</strong>
+        <ol>{item.facts.map((fact, factIndex) => <li key={factIndex}>{fact}</li>)}</ol>
+        <p>{item.chosen ? `Таны сонголт: ${state.employees.find(person => person.id === item.chosen)?.name ?? '—'}` : 'Хариулаагүй'}</p>
+      </div>
+    </li>)}</ol> : null;
     if (!state.mystery.length)
         return <Empty>Зохион байгуулагч ажилтнуудын баримтыг бэлдэж байна.</Empty>;
     if (state.settings.mysteryAnswersRevealed)

@@ -277,7 +277,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                 }
                 const mysteryPhoto = path.match(/^\/api\/mystery\/([^/]+)\/photo$/);
                 if (mysteryPhoto && method === 'GET') {
-                    gate('mystery');
+                    if (!settings().mystery_answers_revealed) gate('mystery');
                     const row = one('SELECT u.childhood_photo AS photo FROM mystery m JOIN users u ON u.id=m.target WHERE m.id=? AND m.player=? AND m.active=1', mysteryPhoto[1], user.id);
                     if (!row?.photo) fail(404, 'Зураг олдсонгүй.');
                     res.writeHead(200, { 'Content-Type': 'image/webp' }); return res.end(row.photo);

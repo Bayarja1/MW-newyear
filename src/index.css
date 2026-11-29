@@ -2002,6 +2002,40 @@ tr.me td:first-child {
     serif;
   margin: 18px 0;
 }
+.mystery-answer-key {
+  list-style: none;
+  display: grid;
+  gap: 18px;
+  padding: 0;
+  margin: 0;
+}
+.mystery-answer-card {
+  display: grid;
+  grid-template-columns: 36px minmax(120px, 210px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fffdf8;
+}
+.mystery-answer-card > img {
+  width: 100%;
+  max-height: 190px;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 10px;
+  background: #f3eee2;
+}
+.mystery-answer-number { color: var(--gold); font: 22px "Prata", serif; }
+.mystery-answer-content h3 { margin: 0 0 10px; }
+.mystery-answer-content ol { padding-left: 20px; margin: 8px 0; }
+.mystery-answer-content li { display: list-item; padding: 3px 0; border: 0; background: none; }
+.mystery-answer-content p { margin: 10px 0 0; color: var(--muted); }
+@media (max-width: 620px) {
+  .mystery-answer-card { grid-template-columns: 28px 88px minmax(0, 1fr); gap: 10px; padding: 12px; }
+  .mystery-answer-card > img { max-height: 130px; }
+}
 .small-btn {
   min-height: 37px;
   padding: 0 13px;
