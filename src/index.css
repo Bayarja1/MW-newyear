@@ -994,11 +994,12 @@
   font-size: 10px;
 }
 .wheel {
-  width: 330px;
+  width: min(330px, 78vw);
   aspect-ratio: 1;
   border-radius: 50%;
   position: relative;
   margin-bottom: 27px;
+  flex: 0 0 auto;
   background: conic-gradient(
     #1f4b3b 0 30deg,
     #f0e2c3 30deg 60deg,
@@ -1041,21 +1042,27 @@
 .wheel-center {
   position: absolute;
   z-index: 3;
-  inset: 33%;
+  inset: 32%;
   border-radius: 50%;
   background: linear-gradient(145deg, #f8e6aa, #9f7134);
   border: 4px solid #fff2c8;
   color: #173e32;
-  display: grid;
-  place-items: center;
-  align-content: center;
-  font:
-    15px "Prata",
-    serif;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font: 11px/1.1 "Prata", serif;
   box-shadow: 0 5px 20px #2c251d55;
 }
+.wheel-center svg {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+}
 .wheel-center span {
-  margin-top: 4px;
+  white-space: nowrap;
+  font-size: clamp(9px, 2.4vw, 11px);
 }
 .wheel.spinning {
   animation: wheelSpin 3.3s cubic-bezier(0.12, 0.74, 0.2, 1) forwards;
