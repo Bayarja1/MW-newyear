@@ -86,6 +86,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
     const { one, all, run, transaction } = store;
     const attempts = new Map();
     const settings = () => one("SELECT * FROM settings WHERE id=1");
+    const countdownVideoReady = () => !!one("SELECT video IS NOT NULL AS ready FROM countdown_media WHERE id=1").ready;
     const taskAccess = () => all("SELECT task,opened FROM task_controls WHERE task<>'letters'").map((r) => ({ task: r.task, open: !!r.opened }));
     const isOpen = (task) => !!one("SELECT opened FROM task_controls WHERE task=?", task)?.opened;
     const released = () => isOpen("leaderboard");
@@ -175,6 +176,8 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                 start_date: c.start_date,
                 opening_time: c.opening_time,
                 friday_time: c.friday_time,
+                countdown_at: c.countdown_at,
+                countdownVideoReady: countdownVideoReady(),
                 prepared: !!c.mystery_prepared,
                 mysteryPrepared: !!c.mystery_prepared,
                 huntPrepared: !!c.hunt_prepared,
@@ -274,6 +277,26 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                     run("UPDATE users SET password=? WHERE id=?", hash, user.id);
                     run("DELETE FROM sessions WHERE user_id=? AND token<>?", user.id, sha(token));
                     return reply(res, { ok: true });
+                }
+                if (method === "GET" && path === "/api/countdown/video") {
+                    const c = settings();
+                    const target = Date.parse(c.countdown_at + ":00+08:00");
+                    const progress = one("SELECT COUNT(*) AS total,COALESCE(SUM(status='approved'),0) AS approved FROM gifts");
+                    if (!c.countdown_at || !Number.isFinite(target) || now() < target || !progress.total || progress.total !== progress.approved)
+                        fail(403, "Бичлэг нээх хугацаа болоогүй байна.");
+                    const media = one("SELECT video,mime FROM countdown_media WHERE id=1");
+                    if (!media?.video) fail(404, "Тайлалын бичлэг оруулаагүй байна.");
+                    const video = Buffer.from(media.video);
+                    const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+                    if (range) {
+                        const start = range[1] ? Number(range[1]) : 0;
+                        const end = range[2] ? Math.min(Number(range[2]), video.length - 1) : video.length - 1;
+                        if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || start >= video.length) fail(416, "Видео муж буруу байна.");
+                        res.writeHead(206, { "Content-Type": media.mime, "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${video.length}`, "Content-Length": end - start + 1 });
+                        return res.end(video.subarray(start, end + 1));
+                    }
+                    res.writeHead(200, { "Content-Type": media.mime, "Accept-Ranges": "bytes", "Content-Length": video.length });
+                    return res.end(video);
                 }
                 const mysteryPhoto = path.match(/^\/api\/mystery\/([^/]+)\/photo$/);
                 if (mysteryPhoto && method === 'GET') {
@@ -415,7 +438,7 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                     }
                     if (method === "GET" && path === "/api/admin/data") {
                         return reply(res, {
-                            settings: { ...settings(), prepared: !!settings().mystery_prepared, mysteryPrepared: !!settings().mystery_prepared, huntPrepared: !!settings().hunt_prepared, mysteryAnswersRevealed: !!settings().mystery_answers_revealed },
+                            settings: { ...settings(), countdownVideoReady: countdownVideoReady(), prepared: !!settings().mystery_prepared, mysteryPrepared: !!settings().mystery_prepared, huntPrepared: !!settings().hunt_prepared, mysteryAnswersRevealed: !!settings().mystery_answers_revealed },
                             mysteryAnswers: settings().mystery_answers_revealed ? all("SELECT p.name AS player,t.name AS target,m.position,m.correct,c.name AS chosen FROM mystery m JOIN users p ON p.id=m.player JOIN users t ON t.id=m.target LEFT JOIN users c ON c.id=m.chosen WHERE m.active=1 ORDER BY p.name,m.position") : [],
                             registrationLocked: !!settings().mystery_prepared || !!settings().hunt_prepared,
                             access: taskAccess(),
@@ -561,9 +584,27 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         });
                         return reply(res, { ok: true });
                     }
+                    if (path === "/api/admin/countdown" && method === "PUT") {
+                        const b = await jsonBody(req);
+                        const countdownAt = str(b.countdown_at, 0, 16);
+                        if (countdownAt && (!/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(countdownAt) ||
+                            !Number.isFinite(Date.parse(countdownAt + ":00+08:00"))))
+                            fail(400, "Countdown дуусах огноо, цаг буруу.");
+                        run("UPDATE settings SET countdown_at=? WHERE id=1", countdownAt);
+                        return reply(res, { ok: true });
+                    }
+                    if (path === "/api/admin/countdown/video" && method === "POST") {
+                        const mime = req.headers["content-type"];
+                        if (!['video/mp4', 'video/webm'].includes(mime)) fail(415, "Зөвхөн MP4 эсвэл WebM бичлэг оруулна уу.");
+                        const video = await body(req, 100 * 1024 * 1024);
+                        if (!video.length) fail(400, "Бичлэг хоосон байна.");
+                        run("UPDATE countdown_media SET video=?,mime=? WHERE id=1", video, mime);
+                        return reply(res, { ok: true });
+                    }
                     if (path === "/api/admin/settings" && method === "PUT") {
                         const b = await jsonBody(req);
                         const date = str(b.start_date, 10, 10);
+                        const countdownAt = b.countdown_at === undefined ? settings().countdown_at : str(b.countdown_at, 0, 16);
                         if (!Number.isFinite(Date.parse(date + "T00:00:00Z")))
                             fail(400, "Огноо буруу.");
                         if (!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
@@ -573,11 +614,14 @@ export function createApp({ dataDir = process.env.DATA_DIR || "./data", now = ()
                         for (const t of [b.opening_time, b.friday_time])
                             if (typeof t !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t))
                                 fail(400, "Цагийн утга буруу.");
+                        if (countdownAt && (!/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(countdownAt) ||
+                            !Number.isFinite(Date.parse(countdownAt + ":00+08:00"))))
+                            fail(400, "Countdown дуусах огноо, цаг буруу.");
                         if (settings().mystery_prepared &&
                             one("SELECT COUNT(*) AS n FROM mystery WHERE chosen IS NOT NULL").n > 0 &&
                             date !== settings().start_date)
                             fail(409, "Хариулт ирсэн тул долоо хоногийг өөрчлөхгүй.");
-                        run("UPDATE settings SET start_date=?,opening_time=?,friday_time=? WHERE id=1", date, b.opening_time, b.friday_time);
+                        run("UPDATE settings SET start_date=?,opening_time=?,friday_time=?,countdown_at=? WHERE id=1", date, b.opening_time, b.friday_time, countdownAt);
                         return reply(res, { ok: true });
                     }
                     if (path === "/api/admin/tasks" && method === "PUT") {

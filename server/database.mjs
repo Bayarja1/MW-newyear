@@ -123,6 +123,12 @@ export function openDatabase(directory) {
     if (db.prepare('PRAGMA user_version').get().user_version < 12) {
         db.exec("BEGIN IMMEDIATE; ALTER TABLE gifts ADD COLUMN found_location TEXT NOT NULL DEFAULT ''; PRAGMA user_version=12; COMMIT;");
     }
+    if (db.prepare('PRAGMA user_version').get().user_version < 13) {
+        db.exec("BEGIN IMMEDIATE; ALTER TABLE settings ADD COLUMN countdown_at TEXT NOT NULL DEFAULT ''; PRAGMA user_version=13; COMMIT;");
+    }
+    if (db.prepare('PRAGMA user_version').get().user_version < 14) {
+        db.exec("BEGIN IMMEDIATE; CREATE TABLE countdown_media (id INTEGER PRIMARY KEY CHECK(id=1), video BLOB, mime TEXT NOT NULL DEFAULT ''); INSERT INTO countdown_media(id) VALUES(1); PRAGMA user_version=14; COMMIT;");
+    }
     const one = (sql, ...params) => db.prepare(sql).get(...params);
     const all = (sql, ...params) => db.prepare(sql).all(...params);
     const run = (sql, ...params) => db.prepare(sql).run(...params);

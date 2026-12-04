@@ -68,6 +68,8 @@ export type Settings = {
     start_date: string;
     opening_time: string;
     friday_time: string;
+    countdown_at: string;
+    countdownVideoReady: boolean;
     prepared: boolean;
     mysteryPrepared?: boolean;
     mysteryAnswersRevealed?: boolean;

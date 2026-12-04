@@ -254,6 +254,122 @@
   color: var(--gold);
   text-shadow: 0 0 12px #efc867;
 }
+.community-visuals {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  width: 100%;
+}
+.gift-countdown {
+  width: 100%;
+  padding: 16px;
+  border: 1px solid rgba(184, 138, 67, 0.3);
+  border-radius: 14px;
+  background: rgba(255, 253, 248, 0.72);
+  box-shadow: 0 12px 28px rgba(39, 49, 39, 0.08);
+  text-align: center;
+}
+.gift-countdown > div {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.gift-countdown > div span {
+  display: grid;
+  gap: 2px;
+}
+.gift-countdown > div strong {
+  color: var(--green);
+  font: 24px "Prata", serif;
+  font-variant-numeric: tabular-nums;
+}
+.gift-countdown > div em {
+  color: var(--muted);
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 700;
+}
+.gift-countdown.complete {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--gold);
+}
+.gift-countdown.complete span {
+  font-size: 24px;
+  text-shadow: 0 0 12px #efc867;
+}
+.gift-countdown.complete strong {
+  color: var(--green);
+  font-family: "Prata", serif;
+}
+.gift-reveal {
+  width: min(720px, 100%);
+  display: grid;
+  place-items: center;
+}
+.gift-reveal > button {
+  min-width: 160px;
+}
+.gift-reveal-video {
+  display: block;
+  width: auto;
+  height: min(78vh, 760px);
+  max-width: 100%;
+  border-radius: 12px;
+  background: #000;
+  object-fit: contain;
+}
+.video-modal-backdrop {
+  position: fixed;
+  z-index: 3000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(8, 27, 22, 0.64);
+  backdrop-filter: blur(8px);
+}
+.video-modal {
+  position: relative;
+  width: fit-content;
+  max-width: min(92vw, 720px);
+  padding: 10px;
+  border: 1px solid rgba(234, 212, 155, 0.52);
+  border-radius: 16px;
+  background: #fffdf8;
+  box-shadow: 0 30px 90px rgba(8, 27, 22, 0.42);
+  animation: video-modal-in 0.24s ease-out both;
+}
+.video-modal-close {
+  position: absolute;
+  z-index: 1;
+  top: -13px;
+  right: -13px;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 2px solid #fffdf8;
+  border-radius: 50%;
+  background: var(--green);
+  color: white;
+  font-size: 25px;
+  line-height: 1;
+  box-shadow: 0 6px 18px rgba(8, 27, 22, 0.26);
+}
+@keyframes video-modal-in {
+  from { opacity: 0; transform: translateY(14px) scale(.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (max-width: 600px) {
+  .video-modal-backdrop { padding: 10px; }
+  .video-modal { max-width: 96vw; padding: 6px; border-radius: 12px; }
+  .gift-reveal-video { height: auto; max-height: 84vh; width: 100%; }
+  .video-modal-close { top: -10px; right: -8px; }
+}
 .employee-list {
   max-height: 440px;
   overflow: auto;

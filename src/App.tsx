@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { api, ApiError, type AppState, type AdminData, type Gift, type Scores, type TaskKey, } from "./api";
 import { Brand, SantaVillage, Snowfall, Celebration, Icon, SantaFlight, SnowImp, } from "./components/Festive";
 import { useDepth } from "./components/Depth";
@@ -62,6 +63,47 @@ const visiblePage = (state: AppState, page: Page) => page === "home" ||
         ? state.me.role === "admin"
         : state.me.role === "admin" ||
             taskOpen(state, page as TaskKey));
+function GiftCountdown({ targetAt, videoReady }: { targetAt: string; videoReady: boolean }) {
+    const [now, setNow] = useState(Date.now());
+    const [opened, setOpened] = useState(false);
+    useEffect(() => {
+        const id = window.setInterval(() => setNow(Date.now()), 1000);
+        return () => window.clearInterval(id);
+    }, []);
+    useEffect(() => {
+        if (!opened) return;
+        const close = (event: KeyboardEvent) => {
+            if (event.key === "Escape") setOpened(false);
+        };
+        window.addEventListener("keydown", close);
+        return () => window.removeEventListener("keydown", close);
+    }, [opened]);
+    const target = Date.parse(`${targetAt}:00+08:00`);
+    if (!targetAt || !Number.isFinite(target))
+        return null;
+    const remaining = Math.max(0, target - now);
+    if (remaining === 0)
+        return (<div className="gift-reveal">
+          <button className="primary" disabled={!videoReady} onClick={() => setOpened(true)}>{videoReady ? "Нээх" : "Бичлэг оруулаагүй"}</button>
+          {opened && createPortal(<div className="video-modal-backdrop" role="presentation" onMouseDown={event => {
+              if (event.target === event.currentTarget) setOpened(false);
+          }}>
+            <section className="video-modal" role="dialog" aria-modal="true" aria-label="Тайлалын бичлэг">
+              <button className="video-modal-close" aria-label="Хаах" onClick={() => setOpened(false)}>×</button>
+              <video className="gift-reveal-video" src="/api/countdown/video" controls autoPlay playsInline/>
+            </section>
+          </div>, document.body)}
+        </div>);
+    const values: [number, string][] = [
+        [Math.floor(remaining / 86400000), "өдөр"],
+        [Math.floor(remaining / 3600000) % 24, "цаг"],
+        [Math.floor(remaining / 60000) % 60, "мин"],
+        [Math.floor(remaining / 1000) % 60, "сек"],
+    ];
+    return (<div className="gift-countdown" role="timer" aria-label="Баярын тайлал хүртэл үлдсэн хугацаа">
+      <div>{values.map(([value, label]) => <span key={label}><strong>{String(value).padStart(2, "0")}</strong><em>{label}</em></span>)}</div>
+    </div>);
+}
 function Header({ eyebrow, title, intro }: {
     eyebrow: string;
     title: string;
@@ -208,8 +250,11 @@ function Home({ state, navigate }: {
             <div className="progress"><i style={{ width: `${state.giftProgress.total ? state.giftProgress.approved / state.giftProgress.total * 100 : 0}%` }}/></div>
             {state.giftProgress.total > 0 && state.giftProgress.approved === state.giftProgress.total && <div className="success-note">Бүх бэлэг олдож баталгаажлаа. Баярын ид шид бүрдлээ!</div>}
           </div>
-          <div className="community-stars" aria-label={`${state.giftProgress.approved} гэрэл ассан`}>
-            {Array.from({ length: state.giftProgress.total }, (_, i) => <span key={i} className={i < state.giftProgress.approved ? 'lit' : ''}>✦</span>)}
+          <div className="community-visuals">
+            <div className="community-stars" aria-label={`${state.giftProgress.approved} гэрэл ассан`}>
+              {Array.from({ length: state.giftProgress.total }, (_, i) => <span key={i} className={i < state.giftProgress.approved ? 'lit' : ''}>✦</span>)}
+            </div>
+            {state.giftProgress.total > 0 && state.giftProgress.approved === state.giftProgress.total && <GiftCountdown targetAt={state.settings.countdown_at} videoReady={state.settings.countdownVideoReady}/>} 
           </div>
         </section>
       </section>
@@ -484,7 +529,7 @@ function Leaderboard({ state }: {
         <p>Таны одоогийн оноо: {scoreText(total(state.scores))} / 300</p>
       </Empty>);
     return (<main className="page-shell">
-      <Header eyebrow="Нууц тайлагдлаа" title="Идэвхтэй оролцсонд баярлалаа"/>
+      <Header eyebrow="Нууц тайлагдлаа" title="Идэвхтэй оролцсонд баярлалаа" intro="Гурван даалгаврын эцсийн оноо, байрлалаа эндээс харна уу."/>
       <ErrorNote message={error}/>
       <div className="table-scroll">
         <table>
@@ -521,6 +566,7 @@ function Admin({ refreshApp, openQuiz, }: {
     const [syncError, setSyncError] = useState('');
     const [credentials, setCredentials] = useState('');
     const [importCsv, setImportCsv] = useState('');
+    const [countdownVideo, setCountdownVideo] = useState<File | null>(null);
     const [archivedRound, setArchivedRound] = useState<{ id: string; standings: import('./api').QuizStanding[] } | null>(null);
     const loadSequence = useRef(0);
     const { busy, error, run } = useAction();
@@ -931,26 +977,35 @@ function Admin({ refreshApp, openQuiz, }: {
           </section>
         </section>)}
       {tab === 'Тохиргоо' && <section className="panel admin-card">
-        <h2>Баярын долоо хоногийн тохиргоо</h2>
-        <p>Цагууд Улаанбаатарын цагаар. Энд төлөвлөсөн огноо, цагаа хадгална. Даалгавруудыг «Нээлт» хэсгээс тус бүр гараар нээж, хаана.</p>
+        <h2>Countdown тохиргоо</h2>
+        <p>Улаанбаатарын цагаар countdown дуусах огноо, цагийг шууд сонгоно.</p>
         <form className="question-form" key={JSON.stringify(data.settings)} onSubmit={e => {
             e.preventDefault(); const values = Object.fromEntries(new FormData(e.currentTarget));
             void run(async () => {
-                await api('/admin/settings', 'PUT', values); await reload(); setNotice('Тохиргоо хадгалагдлаа.');
+                await api('/admin/countdown', 'PUT', values); await reload(); setNotice('Countdown тохиргоо хадгалагдлаа.');
             });
         }}>
-          <label>Эхлэх огноо (даваа гараг)
-            <input name="start_date" type="date" required defaultValue={data.settings.start_date}/>
+          <label>Countdown дуусах огноо, цаг
+            <input name="countdown_at" type="datetime-local" defaultValue={data.settings.countdown_at}/>
           </label>
-          <label>Эхлэх цаг
-            <input name="opening_time" type="time" required defaultValue={data.settings.opening_time}/>
-          </label>
-          <label>Баасан гарагийн тайлал хийх цаг
-            <input name="friday_time" type="time" required defaultValue={data.settings.friday_time}/>
-          </label>
-          <button className="primary" disabled={busy}>Тохиргоо хадгалах</button>
+          <button className="primary" disabled={busy}>Countdown хадгалах</button>
         </form>
-        <p>Оролцогч, баримт, бэлэг, сэжүүрийг тус тусын хэсгээс; сорилын асуулт, зөв хариулт, хугацааг «Сорил» хэсгээс тохируулна.</p>
+        <form className="question-form" onSubmit={e => {
+            e.preventDefault();
+            if (!countdownVideo) return;
+            void run(async () => {
+                await api('/admin/countdown/video', 'POST', countdownVideo);
+                setCountdownVideo(null);
+                await reload();
+                setNotice('Тайлалын бичлэг хадгалагдлаа.');
+            });
+        }}>
+          <label>Тайлалын бичлэг (MP4 эсвэл WebM, 100 MB хүртэл)
+            <input type="file" accept="video/mp4,video/webm" onChange={e => setCountdownVideo(e.target.files?.[0] ?? null)}/>
+          </label>
+          <p>{data.settings.countdownVideoReady ? 'Бичлэг оруулсан.' : 'Бичлэг оруулаагүй.'}</p>
+          <button className="secondary" disabled={busy || !countdownVideo}>Бичлэг хадгалах</button>
+        </form>
       </section>}
     </main>);
 }
