@@ -1004,7 +1004,7 @@ function Admin({ refreshApp, openQuiz, }: {
             <input type="file" accept="video/mp4,video/webm" onChange={e => setCountdownVideo(e.target.files?.[0] ?? null)}/>
           </label>
           <p>{data.settings.countdownVideoReady ? 'Бичлэг оруулсан.' : 'Бичлэг оруулаагүй.'}</p>
-          <button className="secondary" disabled={busy || !countdownVideo}>Бичлэг хадгалах</button>
+          <button className="secondary" disabled={busy || !countdownVideo}>{busy ? 'Бичлэг оруулж байна…' : 'Бичлэг хадгалах'}</button>
         </form>
       </section>}
     </main>);

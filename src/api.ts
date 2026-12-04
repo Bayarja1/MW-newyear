@@ -21,9 +21,22 @@ export async function api<T = unknown>(path: string, method = "GET", data?: unkn
             },
         body: data === undefined ? undefined : upload ? (data as File) : JSON.stringify(data),
     });
-    const body = await response.json();
-    if (!response.ok)
-        throw new ApiError(response.status, body.error || "Хүсэлт амжилтгүй.");
+    const text = await response.text();
+    let body: { error?: string } = {};
+    try {
+        body = text ? JSON.parse(text) : {};
+    }
+    catch {
+        // Reverse proxies can return an HTML error page before the request reaches the API.
+    }
+    if (!response.ok) {
+        const proxyMessage = response.status === 413
+            ? "Бичлэг серверийн upload хязгаараас хэтэрлээ."
+            : response.status >= 500
+                ? "Сервер хүсэлтийг гүйцэтгэж чадсангүй."
+                : "Хүсэлт амжилтгүй.";
+        throw new ApiError(response.status, body.error || proxyMessage);
+    }
     return body as T;
 }
 export type Person = {
